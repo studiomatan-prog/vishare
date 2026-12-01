@@ -268,6 +268,29 @@ async function api(req, env, url) {
       return json({ coupleLink: `${url.origin}/couple#${coupleToken}` });
     }
 
+    // ---- Music library (R2 music/<event type>/<mood>/<file>) used by the auto-edit ----
+    if (m === "GET" && p === "/api/admin/music") {
+      const out = []; let cursor;
+      do {
+        const r2l = await env.VIDEOS.list({ prefix: "music/", cursor, limit: 1000 });
+        r2l.objects.forEach((o) => out.push({ path: o.key.slice(6), size: o.size }));
+        cursor = r2l.truncated ? r2l.cursor : null;
+      } while (cursor);
+      return json({ tracks: out });
+    }
+    if (m === "POST" && p === "/api/admin/music/upload") {
+      const b = await readJson(req);
+      const path = musicPath(b.path);
+      if (!path) throw new HttpError(400, "מבנה לא תקין. צריך: סוג אירוע/אווירה/קובץ שמע");
+      return json({ uploadUrl: await presignR2(env, "PUT", "music/" + path, 3600) });
+    }
+    if (m === "DELETE" && p === "/api/admin/music") {
+      const path = musicPath(url.searchParams.get("path"));
+      if (!path) throw new HttpError(400, "נתיב לא תקין");
+      await env.VIDEOS.delete("music/" + path);
+      return json({ ok: true });
+    }
+
     // System check: Supabase + presigned upload to R2, server-side (no CORS involved)
     if (m === "GET" && p === "/api/admin/selftest") {
       const out = { supabase: null, schema: null, r2Put: null, r2Head: null, cors: null };
@@ -405,6 +428,13 @@ function requireAdmin(req, env) {
   if (!want || tok !== want) throw new HttpError(401, "אין הרשאה");
 }
 
+// "<event type>/<mood>/<file>.mp3|wav|m4a|aac|ogg|flac", no "..", no empty parts
+function musicPath(raw) {
+  const parts = String(raw || "").replace(/\\/g, "/").split("/").map((s) => s.trim()).filter(Boolean);
+  if (parts.length !== 3 || parts.some((s) => s === "." || s === ".." || s.length > 150)) return null;
+  if (!/\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(parts[2])) return null;
+  return parts.join("/");
+}
 function normPhone(p) {
   let d = String(p || "").replace(/\D/g, "");
   if (d.startsWith("972")) d = "0" + d.slice(3);

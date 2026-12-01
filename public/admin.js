@@ -57,6 +57,48 @@
     $("rows").querySelectorAll("tr[data-slug]").forEach((tr) => (tr.onclick = () => openEvent(tr.dataset.slug)));
   }
 
+  /* ---------- music library ---------- */
+  const AUDIO = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
+  async function loadMusic() {
+    const box = $("music-list"); box.innerHTML = "<p class='sub'>טוען…</p>";
+    try {
+      const { tracks } = await api("/api/admin/music");
+      if (!tracks.length) { box.innerHTML = "<p class='sub'>עוד אין שירים בספרייה.</p>"; return tracks; }
+      const groups = {};
+      tracks.forEach((x) => { const [ev, mood, file] = x.path.split("/"); ((groups[ev] ||= {})[mood] ||= []).push({ file, path: x.path, size: x.size }); });
+      box.innerHTML = Object.entries(groups).map(([ev, moods]) => `<div class="guest"><h3>${esc(ev)}</h3>${Object.entries(moods).map(([mood, files]) =>
+        `<details><summary style="cursor:pointer;font-weight:700">${esc(mood)} <span class="sub">(${files.length})</span></summary>
+          <ul style="margin:6px 0;padding-inline-start:18px">${files.map((f) => `<li style="display:flex;justify-content:space-between;gap:8px"><span style="overflow-wrap:anywhere">${esc(f.file)}</span><button class="btn sm danger" data-mdel="${esc(f.path)}">מחיקה</button></li>`).join("")}</ul></details>`).join("")}</div>`).join("");
+      box.querySelectorAll("[data-mdel]").forEach((b) => (b.onclick = async () => {
+        if (!confirm("למחוק את השיר מהספרייה?")) return;
+        try { await api("/api/admin/music?path=" + encodeURIComponent(b.dataset.mdel), { method: "DELETE" }); toast("נמחק"); loadMusic(); } catch (err) { toast(err.message); }
+      }));
+      return tracks;
+    } catch (err) { box.innerHTML = `<p class="sub">${esc(err.message)}</p>`; return []; }
+  }
+  $("music").onclick = () => { const o = $("music-out"); o.hidden = !o.hidden; if (!o.hidden) loadMusic(); };
+  $("music-in").onchange = async (e) => {
+    const files = [...e.target.files].filter((f) => AUDIO.test(f.name)); e.target.value = "";
+    const st = $("music-status");
+    // webkitRelativePath = "שירים/חתונה/ריקודים/song.mp3" -> keep the last 3 parts
+    const items = files.map((f) => ({ f, path: f.webkitRelativePath.split("/").slice(-3).join("/") })).filter((x) => x.path.split("/").length === 3);
+    if (!items.length) { st.textContent = "לא נמצאו קבצי שמע במבנה סוג אירוע ← אווירה ← שיר. בחרו את התיקייה 'שירים'."; return; }
+    const have = new Map((await loadMusic()).map((x) => [x.path, x.size]));
+    const todo = items.filter((x) => have.get(x.path) !== x.f.size);
+    if (!todo.length) { st.textContent = `כל ${items.length} השירים כבר בספרייה.`; return; }
+    let ok = 0, fail = 0;
+    for (const [i, x] of todo.entries()) {
+      st.textContent = `מעלה ${i + 1} מתוך ${todo.length}: ${x.path}`;
+      try {
+        const { uploadUrl } = await api("/api/admin/music/upload", { method: "POST", body: { path: x.path } });
+        const res = await fetch(uploadUrl, { method: "PUT", body: x.f, headers: { "content-type": x.f.type || "audio/mpeg" } });
+        if (!res.ok) throw 0; ok++;
+      } catch { fail++; }
+    }
+    st.textContent = `הועלו ${ok} שירים` + (fail ? `, ${fail} נכשלו. נסו שוב, רק הם יועלו.` : ".") + (items.length - todo.length ? ` ${items.length - todo.length} כבר היו בספרייה.` : "");
+    loadMusic();
+  };
+
   /* ---------- system check ---------- */
   $("selftest").onclick = async () => {
     const box = $("selftest-out"); box.hidden = false; box.innerHTML = "<p class='sub'>בודק…</p>";

@@ -34,7 +34,7 @@ Raw guest videos are deleted by the daily cron 30 days after uploads close, ONLY
 - Output: short vertical reels up to ~1 min per moment (חופה, ריקודים, סלואו, צילומי חוץ); greetings video length follows the number of greeters.
 - Logo watermark: VISHARE logo only, lower corner, fades in at ~1s, stays ~3s, fades out. Not repeated at the end. Logo files: Drive VISHARE/לוגו.
 - Music: Envato Elements tracks, organized by event type then mood. LOCO's master copy: OneDrive `VISHARE\שירים\<event type>\<mood>`
-  (on Matan's PC: D:\OneDrive\ART\לקוחות\VISHARE\שירים). For the pipeline, mirror to R2 `music/<event type>/<mood>/`.
+  (on Matan's PC: D:\OneDrive\ART\לקוחות\VISHARE\שירים). Mirrored to R2 `music/<event type>/<mood>/` from the admin page (ספריית מוזיקה: pick the שירים folder; unchanged files are skipped).
   Wedding (חתונה) moods: מרגשים = outdoor shoot, first look, getting ready, chuppah; ריקודים; ברכות; סלואו.
   Envato is per-project, so the approval screen must list the tracks used so LOCO can register a license per event.
 - Every edit goes to LOCO for approval before the couple gets it.

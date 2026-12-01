@@ -29,7 +29,7 @@ globalThis.fetch = async (url, init = {}) => {
 const env = {
   SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_KEY: "k", R2_ACCOUNT_ID: "acc", R2_BUCKET: "vishare-videos",
   R2_ACCESS_KEY_ID: "AK", R2_SECRET_ACCESS_KEY: "SK", ADMIN_TOKEN: "admin",
-  VIDEOS: { head: async (k) => (r2.has(k) ? { size: r2.get(k) } : null), delete: async (k) => [].concat(k).forEach((x) => r2.delete(x)) },
+  VIDEOS: { list: async ({ prefix }) => ({ objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ key: k, size: r2.get(k) })), truncated: false }), head: async (k) => (r2.has(k) ? { size: r2.get(k) } : null), delete: async (k) => [].concat(k).forEach((x) => r2.delete(x)) },
   ASSETS: { fetch: async (req) => new Response("asset:" + new URL(req.url).pathname) },
 };
 const call = async (method, path, body, token) => {
@@ -96,6 +96,16 @@ r = await call("PUT", "/api/couple/invitees", { invitees: [{ phone: "0501000001"
 assert(r.status === 400 && r.data.error.includes("עד 2"), "guest list over the package quota is refused");
 assert((await call("GET", "/api/couple/invitees", null, ctok)).data.invitees.length === 1, "refused upload keeps the previous list");
 tables.events.find((e) => e.slug === "dana-david").invited_count = 0;
+// --- music library ---
+r = await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/song.mp3" }, "admin");
+assert(r.status === 200 && r.data.uploadUrl.includes("/vishare-videos/music/"), "music upload url for event/mood/file");
+assert((await call("POST", "/api/admin/music/upload", { path: "../../events/x.mp3" }, "admin")).status === 400, "music path traversal refused");
+assert((await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/evil.exe" }, "admin")).status === 400, "non-audio refused");
+assert((await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/song.mp3" })).status === 401, "music needs admin");
+r2.set("music/חתונה/ריקודים/song.mp3", 123);
+r = await call("GET", "/api/admin/music", null, "admin");
+assert(r.data.tracks.length === 1 && r.data.tracks[0].path === "חתונה/ריקודים/song.mp3", "music list");
+assert((await call("DELETE", "/api/admin/music?path=" + encodeURIComponent("חתונה/ריקודים/song.mp3"), null, "admin")).status === 200 && !r2.has("music/חתונה/ריקודים/song.mp3"), "music delete");
 // --- raw video retention ---
 r = await call("POST", "/api/admin/events", { slug: "old", couple_names: "ישן", event_date: "2026-01-01", upload_closes_at: "2026-01-03T18:00:00Z" }, "admin");
 const oldTok = (await call("POST", "/api/events/old/join", { name: "x", phone: "0509999999" })).data.token;
