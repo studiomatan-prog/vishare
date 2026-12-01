@@ -112,6 +112,17 @@
         <div class="acts"><button class="btn sm ghost" id="new-couple">יצירת לינק חדש לזוג</button></div></div>
       <div class="card"><h2>מועד סגירת ההעלאה</h2>
         <div class="acts"><input type="datetime-local" id="close-at" value="${closesLocal}" style="padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)"><button class="btn sm" id="close-save">שמירה</button><button class="btn sm ghost" id="close-now">סגירה עכשיו</button></div></div>
+      <div class="card"><h2>פרטי האירוע</h2>
+        <div class="fgrid">
+          <div class="f full"><label for="ed-names">שמות</label><input id="ed-names" value="${esc(e.couple_names)}"></div>
+          <div class="f"><label for="ed-type">סוג</label><select id="ed-type">${["חתונה", "בר מצווה", "בת מצווה", "חינה", "ברית", "אירוע חברה"].concat([e.event_type]).filter((x, i, a) => a.indexOf(x) === i).map((x) => `<option${x === e.event_type ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></div>
+          <div class="f"><label for="ed-date">תאריך</label><input id="ed-date" type="date" value="${esc(e.event_date)}"></div>
+          <div class="f full"><label for="ed-venue">מקום</label><input id="ed-venue" value="${esc(e.venue || "")}"></div>
+          <div class="f"><label for="ed-pkg">חבילה</label><select id="ed-pkg">${["בסיס", "מתקדמת", "פרימיום"].concat([e.package]).filter((x, i, a) => a.indexOf(x) === i).map((x) => `<option${x === e.package ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></div>
+        </div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="ed-move" checked> אם התאריך משתנה, להזיז גם את מועד סגירת ההעלאה בהתאם</label>
+        <p class="sub">הלינק לאורחים (vishare.co.il/e/${esc(slug)}) לא משתנה, כדי שלינקים ו־QR שכבר נשלחו ימשיכו לעבוד.</p>
+        <div class="acts"><button class="btn sm" id="ed-save">שמירת הפרטים</button></div></div>
       <div class="card"><h2>מכסת הודעות</h2>
         <p class="sub">כמה מוזמנים הזוג יכול להעלות לרשימה ולשלוח להם הודעה. 0 = בלי הגבלה.</p>
         <div class="acts"><input type="number" min="0" id="quota" value="${Number(e.invited_count || 0)}" style="width:120px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)"><button class="btn sm" id="quota-save">שמירה</button></div></div>
@@ -149,6 +160,15 @@
     };
     $("close-save").onclick = () => { const v = $("close-at").value; if (v) saveClose(new Date(v).toISOString()); };
     $("close-now").onclick = () => { if (confirm("לסגור את ההעלאה לאירוע עכשיו?")) saveClose(new Date().toISOString()); };
+    $("ed-save").onclick = async () => {
+      const body = { couple_names: $("ed-names").value.trim(), event_type: $("ed-type").value, event_date: $("ed-date").value, venue: $("ed-venue").value.trim() || null, package: $("ed-pkg").value };
+      if (!body.couple_names || !body.event_date) return toast("חסרים שמות או תאריך");
+      if (body.event_date !== e.event_date && $("ed-move").checked) {
+        const shift = new Date(body.event_date + "T12:00:00Z") - new Date(e.event_date + "T12:00:00Z");
+        body.upload_closes_at = new Date(new Date(e.upload_closes_at).getTime() + shift).toISOString();
+      }
+      try { await api(`/api/admin/events/${slug}`, { method: "PATCH", body }); toast("הפרטים עודכנו"); await load(); openEvent(slug); } catch (err) { toast(err.message); }
+    };
     $("quota-save").onclick = async () => {
       try { await api(`/api/admin/events/${slug}`, { method: "PATCH", body: { invited_count: Number($("quota").value || 0) } }); toast("המכסה עודכנה"); await load(); openEvent(slug); } catch (err) { toast(err.message); }
     };
