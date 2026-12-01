@@ -36,6 +36,8 @@ Raw guest videos are deleted by the daily cron 30 days after uploads close, ONLY
 - Music: Envato Elements tracks, organized by event type then mood. LOCO's master copy: OneDrive `VISHARE\שירים\<event type>\<mood>`
   (on Matan's PC: D:\OneDrive\ART\לקוחות\VISHARE\שירים). Mirrored to R2 `music/<event type>/<mood>/` from the admin page (ספריית מוזיקה: pick the שירים folder; unchanged files are skipped).
   Wedding (חתונה) moods: מרגשים = outdoor shoot, first look, getting ready, chuppah; ריקודים; ברכות; סלואו.
+  Envato downloads include several cuts of the same track (full, 60s, 30s, 15s, loops...). The pipeline should group
+  versions of one track (by filename stem), pick the cut closest to the target reel length, and list the track once for licensing.
   Envato is per-project, so the approval screen must list the tracks used so LOCO can register a license per event.
 - Every edit goes to LOCO for approval before the couple gets it.
 
