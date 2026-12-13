@@ -257,7 +257,9 @@
           ${x.music.length ? `<div class="music"><span>מוזיקה (לרשום רישיון Envato לאירוע הזה):</span>${x.music.map((m) => `<div><b>${esc(m.track)}</b> <small dir="ltr">${esc(m.file || "")}</small></div>`).join("")}</div>` : ""}
           <div class="acts">${x.status === "waiting" ? `<button class="btn sm" data-approve="${x.id}">אישור ושליחה לזוג</button>` : `<button class="btn sm ghost" data-unapprove="${x.id}">ביטול אישור</button>`}
             <a class="btn sm ghost" href="${esc(x.downloadUrl)}" download>הורדה</a>
-            <button class="btn sm ghost" data-reject="${x.id}">מחיקה</button></div>
+            <button class="btn sm ghost" data-reject="${x.id}">מחיקה</button>
+            <button class="btn sm ghost" data-shots="${x.id}">שינוי סרטונים</button></div>
+          <div class="shots" id="shots-${x.id}" hidden></div>
         </div></div>`).join("") : `<p class="empty">עוד אין סרטונים ערוכים.</p>`}${howTo}`;
     $("nv-go").onclick = () => act(() => api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body: { mood: $("nv-mood").value, length: Number($("nv-len").value) } }), "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה");
     const act = async (fn, msg) => { try { await fn(); toast(msg); loadEdits(slug); } catch (err) { toast(err.message); } };
@@ -267,10 +269,46 @@
       act(() => api(`/api/admin/edits/${x.id}/approve`, { method: "POST", body: {} }), "אושר. הזוג רואה את הסרטון");
     }));
     box.querySelectorAll("[data-unapprove]").forEach((b) => (b.onclick = () => act(() => api(`/api/admin/edits/${b.dataset.unapprove}/approve`, { method: "POST", body: { undo: true } }), "האישור בוטל")));
+    box.querySelectorAll("[data-shots]").forEach((b) => (b.onclick = () => openShots(slug, list.find((e) => e.id === b.dataset.shots))));
     box.querySelectorAll("[data-reject]").forEach((b) => (b.onclick = () => {
       if (!confirm("למחוק את הסרטון הערוך? אפשר תמיד ליצור חדש.")) return;
       act(() => api(`/api/admin/edits/${b.dataset.reject}`, { method: "DELETE" }), "נמחק");
     }));
+  }
+
+  // Per-clip choices for a new version: keep in the montage, end with its own sound, or leave out.
+  // Same music and the same choices as this version, so everything else stays as it was.
+  async function openShots(slug, x) {
+    const el = $(`shots-${x.id}`);
+    if (!el.hidden) { el.hidden = true; return; }
+    el.hidden = false; el.innerHTML = '<p class="sub">טוען סרטונים...</p>';
+    let vids;
+    try { vids = (await api(`/api/admin/events/${slug}/videos`)).videos; } catch (err) { el.innerHTML = `<p class="empty">${esc(err.message)}</p>`; return; }
+    const o = x.options || {}, excl = new Set(o.exclude || []), end = new Set(x.endSound || []), used = new Set(x.usedClips || []);
+    const state = (v) => excl.has(v.id) ? "out" : end.has(v.id) || v.kind === "greeting" ? "end" : "in";
+    el.innerHTML = `<p class="sub">ברכות תמיד נשמעות ונכנסות בסוף. לכל סרטון אפשר לבחור מה יקרה איתו בגרסה הבאה.</p>
+      <div class="shot-list">${vids.map((v, i) => `
+        <div class="shot">
+          <video src="${esc(v.url)}#t=1" preload="metadata" controls playsinline></video>
+          <div><b>${i + 1}. ${esc(v.guest?.name || "אורח")}</b><small>${v.kind === "greeting" ? "ברכה" : "סרטון"}${used.has(v.id) ? "" : " · לא נכנס לגרסה הזו"}</small>
+            <select data-vid="${v.id}">
+              ${v.kind === "greeting" ? "" : `<option value="in" ${state(v) === "in" ? "selected" : ""}>במונטאז'</option>`}
+              <option value="end" ${state(v) === "end" ? "selected" : ""}>בסוף, עם סאונד</option>
+              <option value="out" ${state(v) === "out" ? "selected" : ""}>להוציא</option>
+            </select></div>
+        </div>`).join("")}</div>
+      <div class="acts"><button class="btn sm" id="shots-go-${x.id}">יצירת גרסה עם השינויים</button></div>`;
+    $(`shots-go-${x.id}`).onclick = async () => {
+      const pick = [...el.querySelectorAll("select[data-vid]")].map((s) => ({ id: s.dataset.vid, v: s.value }));
+      const body = {
+        exclude: pick.filter((p) => p.v === "out").map((p) => p.id),
+        endSound: pick.filter((p) => p.v === "end").map((p) => p.id),
+        musicPath: o.musicPath || (x.music[0] && x.music[0].file) || "",
+        seed: o.seed !== undefined ? o.seed : "", length: o.length || 60, mood: o.mood || "",
+      };
+      try { await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body }); toast("התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
+      catch (err) { toast(err.message); }
+    };
   }
 
   function closeDrawer() { $("drawer").hidden = $("scrim").hidden = true; $("drawer").innerHTML = ""; }

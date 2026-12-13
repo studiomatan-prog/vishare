@@ -130,6 +130,15 @@ assert(r.data.events[0].mood === "ריקודים" && r.data.events[0].length ===
 r = await call("POST", "/api/admin/events/dana-david/edits", { moment: "סיכום האירוע" }, "admin");
 r2.set(`edits/dana-david/${r.data.id}.mp4`, 1);
 await call("POST", `/api/admin/edits/${r.data.id}/ready`, null, "admin");
+const vid0 = tables.videos.at(-1).id;
+await call("POST", "/api/admin/events/dana-david/edit-request", { exclude: [vid0, "bad"], endSound: [vid0], musicPath: "חתונה/מרגשים/Positive Epic.mp3", seed: "", length: 60 }, "admin");
+r = await call("GET", "/api/admin/autoedit/pending", null, "admin");
+assert(r.data.events[0].exclude[0] === vid0 && r.data.events[0].exclude.length === 1 && r.data.events[0].endSound[0] === vid0 && r.data.events[0].musicPath === "חתונה/מרגשים/Positive Epic.mp3" && r.data.events[0].seed === "", "clip choices + same music/seed in the request");
+await call("POST", "/api/admin/events/dana-david/edit-request", { musicPath: "../../etc/x.mp3" }, "admin");
+assert((await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events[0].musicPath === "", "bad music path ignored");
+r = await call("POST", "/api/admin/events/dana-david/edits", { moment: "סיכום האירוע" }, "admin");
+r2.set(`edits/dana-david/${r.data.id}.mp4`, 1);
+await call("POST", `/api/admin/edits/${r.data.id}/ready`, null, "admin");
 assert(!r2.has("autoedit-requests/dana-david.json") && (await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "request cleared when the new version is ready");
 
 // --- music library ---

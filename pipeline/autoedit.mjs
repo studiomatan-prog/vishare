@@ -39,7 +39,10 @@ const opt = {
   greetings: args.greetings !== "no",
   stabilize: !!args.stabilize,
   preset: args.preset || "veryfast",
-  seed: args.seed || "",
+  seed: args.seed === true ? "" : String(args.seed || ""),
+  musicPath: args["music-path"] && args["music-path"] !== true ? args["music-path"] : "",   // exact library track (keeps the music of an earlier version)
+  exclude: listArg(args.exclude),            // video ids to leave out
+  endSound: listArg(args["end-sound"]),      // video ids to put at the end with their own sound (greetings always are)
   upload: !args["no-upload"],
   work: path.resolve(args.work || "work"),
 };
@@ -54,6 +57,9 @@ if (args.auto) {
     const a = [fileURLToPath(import.meta.url), "--slug", e.slug, "--length", String(e.length || opt.length), "--seed", String(e.seed || ""),
       "--preset", opt.preset, "--work", path.join(opt.work, e.slug)];
     if (e.mood) a.push("--mood", e.mood);
+    if (e.musicPath) a.push("--music-path", e.musicPath);
+    if (e.exclude?.length) a.push("--exclude", e.exclude.join(","));
+    if (e.endSound?.length) a.push("--end-sound", e.endSound.join(","));
     const code = await new Promise((res) => spawn(process.execPath, a, { stdio: "inherit" }).on("close", res));
     if (code !== 0) { failed++; log(`${e.slug} נכשל`); }
   }
@@ -85,6 +91,7 @@ if (opt.dir) {
   });
 }
 if (!opt.greetings) clips = clips.filter((c) => c.kind !== "greeting");
+if (opt.exclude.length) { const n = clips.length; clips = clips.filter((c) => !opt.exclude.includes(c.id)); log(`הוצאו ${n - clips.length} סרטונים לפי בקשה`); }
 if (!clips.length) die("אין סרטונים לאירוע");
 log(`${clips.length} סרטונים. בודק איכות...`);
 
@@ -102,6 +109,17 @@ for (const c of clips) c.t = Date.parse(c.creation || c.createdAt || 0) || 0;
 clips.sort((a, b) => a.t - b.t || a.file.localeCompare(b.file));
 normalizeScores(clips);
 
+// Greetings (and clips marked "end with sound") are heard: they close the video with their own audio, music low underneath.
+// Requested ones go last (in the order asked); max ~45s of greetings in a summary.
+let ending = clips.filter((c) => c.hasAudio && (c.kind === "greeting" || opt.endSound.includes(c.id)));
+ending.sort((a, b) => (opt.endSound.indexOf(a.id) + 1 || 0) - (opt.endSound.indexOf(b.id) + 1 || 0) || a.t - b.t);
+for (const c of ending) c.speech = await speechWindow(c);
+let endTotal = 0;
+ending = ending.filter((c) => { if (endTotal + c.speech.len > 45 && endTotal > 0) return false; endTotal += c.speech.len; return true; });
+const montage = clips.filter((c) => !ending.includes(c));
+if (ending.length) log(`${ending.length} ברכות עם סאונד בסוף (${endTotal.toFixed(1)} שניות)`);
+if (!montage.length) die("אין סרטונים למונטאז'");
+
 /* ---------- 3. music ---------- */
 const track = await chooseMusic();
 log(`מוזיקה: ${track.title} (${track.file}, ${track.duration.toFixed(1)}s)`);
@@ -114,7 +132,7 @@ if (Math.abs(track.duration - opt.length) <= opt.length * 0.3 && track.duration 
 videoLen = Math.min(videoLen, track.duration);
 
 /* ---------- 4. plan the cuts ---------- */
-const plan = planCuts(clips, beats, videoLen);
+const plan = planCuts(montage, beats, videoLen);
 log(`${plan.length} שוטים מתוך ${new Set(plan.map((p) => p.clip.id)).size} סרטונים, ${videoLen.toFixed(1)} שניות`);
 
 /* ---------- 5. render ---------- */
@@ -124,35 +142,55 @@ for (let i = 0; i < plan.length; i++) {
   await renderSegment(s, out);
   list.push(`file '${out.replace(/'/g, "'\\''")}'`);
 }
+// Ending: each greeting as one shot, video + its own audio
+const endAudio = [];
+for (let i = 0; i < ending.length; i++) {
+  const c = ending[i], frames = Math.round(c.speech.len * FPS), out = path.join(SEGS, `e${String(i).padStart(3, "0")}.mp4`);
+  await renderSegment({ clip: c, from: c.speech.from, frames }, out);
+  list.push(`file '${out.replace(/'/g, "'\\''")}'`);
+  const wav = path.join(SEGS, `e${i}.wav`);
+  await run("ffmpeg", ["-y", "-v", "error", "-ss", c.speech.from.toFixed(3), "-t", (frames / FPS).toFixed(3), "-i", c.file, "-vn",
+    "-af", "highpass=f=80,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000", "-ac", "2", wav]);
+  endAudio.push({ wav, at: 0, sec: frames / FPS });
+}
 fs.writeFileSync(path.join(SEGS, "list.txt"), list.join("\n"));
 const joined = path.join(opt.work, "joined.mp4");
 await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", path.join(SEGS, "list.txt"), "-c", "copy", joined]);
 
 const outName = `${event.slug}-${slugify(opt.moment)}.mp4`;
 const final = path.join(OUT, outName);
-const fadeOut = natural ? 0.6 : 1.8;
+const montageLen = plan.reduce((t, p) => t + p.frames, 0) / FPS;
+let at = montageLen; for (const e of endAudio) { e.at = at; at += e.sec; }
+const totalLen = at;
+const fadeOut = natural && !ending.length ? 0.6 : 1.8;
+// Music: full under the montage; under the greetings it drops to 15% (half-second ramp) and fades out at the end
+const duck = ending.length ? `,volume='1-0.85*min(max((t-${(montageLen - 0.3).toFixed(3)})/0.5\\,0)\\,1)':eval=frame` : "";
+let mix = `[1:a]atrim=0:${totalLen.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.15${duck},afade=t=out:st=${(totalLen - fadeOut).toFixed(3)}:d=${fadeOut}[mus];`;
+endAudio.forEach((e, i) => { mix += `[${3 + i}:a]adelay=${Math.round(e.at * 1000)}:all=1[g${i}];`; });
+mix += ending.length ? `[mus]${endAudio.map((_, i) => `[g${i}]`).join("")}amix=inputs=${endAudio.length + 1}:normalize=0:duration=first,alimiter=limit=0.95[a]` : `[mus]anull[a]`;
 await run("ffmpeg", ["-y", "-v", "error",
-  "-i", joined, "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO,
+  "-i", joined, "-stream_loop", "-1", "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO, ...endAudio.flatMap((e) => ["-i", e.wav]),
   "-filter_complex",
   // Logo: VISHARE only, lower corner, fades in at 1s, stays ~3s, fades out. Not repeated at the end.
   `[2:v]scale=380:-1,format=rgba,fade=t=in:st=1:d=0.5:alpha=1,fade=t=out:st=4:d=0.5:alpha=1[lg];` +
-  `[0:v][lg]overlay=x=64:y=H-h-300:eof_action=pass,format=yuv420p[v];` +
-  `[1:a]atrim=0:${videoLen.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.15,afade=t=out:st=${(videoLen - fadeOut).toFixed(3)}:d=${fadeOut},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]`,
-  "-map", "[v]", "-map", "[a]", "-t", videoLen.toFixed(3),
+  `[0:v][lg]overlay=x=64:y=H-h-300:eof_action=pass,format=yuv420p[v];` + mix,
+  "-map", "[v]", "-map", "[a]", "-t", totalLen.toFixed(3),
   "-c:v", "libx264", "-preset", opt.preset, "-crf", "20", "-r", String(FPS), "-pix_fmt", "yuv420p",
   "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final]);
 
 const report = {
-  event: event.slug, moment: opt.moment, durationSec: Number(videoLen.toFixed(2)),
+  event: event.slug, moment: opt.moment, durationSec: Number(totalLen.toFixed(2)),
   music: [{ track: track.title, file: track.file, cut: path.basename(track.file), bpm: Math.round(60 / beats.period) }],
-  clips: plan.map((p) => ({ id: p.clip.id, guest: p.clip.guest, file: path.basename(p.clip.file), from: Number(p.from.toFixed(2)), sec: Number((p.frames / FPS).toFixed(2)) })),
+  clips: [...plan.map((p) => ({ id: p.clip.id, guest: p.clip.guest, kind: p.clip.kind, file: path.basename(p.clip.file), from: Number(p.from.toFixed(2)), sec: Number((p.frames / FPS).toFixed(2)) })),
+    ...ending.map((c) => ({ id: c.id, guest: c.guest, kind: c.kind, file: path.basename(c.file), from: Number(c.speech.from.toFixed(2)), sec: Number(c.speech.len.toFixed(2)), sound: true }))],
+  options: { seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
 };
 fs.writeFileSync(path.join(OUT, outName.replace(/\.mp4$/, ".json")), JSON.stringify(report, null, 2));
 log(`מוכן: ${final} (${(fs.statSync(final).size / 1e6).toFixed(1)}MB)`);
 
 /* ---------- 6. upload for approval ---------- */
 if (opt.upload) {
-  const { id, uploadUrl } = await api("POST", `/api/admin/events/${event.slug}/edits`, { moment: opt.moment, music: report.music, clips: report.clips, durationSec: report.durationSec });
+  const { id, uploadUrl } = await api("POST", `/api/admin/events/${event.slug}/edits`, { moment: opt.moment, music: report.music, clips: report.clips, durationSec: report.durationSec, options: report.options });
   const res = await fetch(uploadUrl, { method: "PUT", body: fs.readFileSync(final), headers: { "content-type": "video/mp4" } });
   if (!res.ok) die(`העלאה נכשלה: ${res.status} ${(await res.text()).slice(0, 300)}`);
   await api("POST", `/api/admin/edits/${id}/ready`);
@@ -170,6 +208,7 @@ function parseArgs(a) {
   }
   return o;
 }
+function listArg(v) { return v && v !== true ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : []; }
 function log(s) { console.log(`[autoedit] ${s}`); }
 function die(s) { console.error(`[autoedit] שגיאה: ${s}`); process.exit(1); }
 function slugify(s) { return String(s).trim().replace(/\s+/g, "-").replace(/[\\/:*?"<>|]/g, "") || "edit"; }
@@ -211,6 +250,7 @@ async function pool(items, n, fn) {
 async function probe(file) {
   const j = JSON.parse(await run("ffprobe", ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file], { capture: true }));
   const v = j.streams.find((s) => s.codec_type === "video");
+  const hasAudio = j.streams.some((s) => s.codec_type === "audio");
   if (!v) throw new Error("no video stream");
   let rot = Number(v.tags?.rotate || 0);
   for (const sd of v.side_data_list || []) if (sd.rotation !== undefined) rot = Number(sd.rotation);
@@ -219,7 +259,7 @@ async function probe(file) {
   const tags = { ...(j.format.tags || {}), ...(v.tags || {}) };
   return {
     duration: Number(j.format.duration || v.duration || 0),
-    w, h, portrait: h >= w,
+    w, h, portrait: h >= w, hasAudio,
     hdr: ["arib-std-b67", "smpte2084"].includes(v.color_transfer),
     creation: tags["com.apple.quicktime.creationdate"] || tags.creation_time || null,
   };
@@ -340,6 +380,23 @@ async function renderSegment(s, out) {
   }
 }
 
+// Where the talking is: skip silence at the start and the end (phone being raised / lowered), max 25s
+async function speechWindow(c) {
+  let txt = "";
+  await new Promise((res) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-i", c.file, "-vn", "-af", "silencedetect=n=-35dB:d=0.5", "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
+    p.stderr.on("data", (d) => (txt += d)); p.on("close", res); p.on("error", res);
+  });
+  const starts = [...txt.matchAll(/silence_start: ([\d.]+)/g)].map((m) => Number(m[1]));
+  const ends = [...txt.matchAll(/silence_end: ([\d.]+)/g)].map((m) => Number(m[1]));
+  let from = 0.15, to = c.duration - 0.1;
+  if (starts.length && starts[0] < 0.2 && ends.length) from = Math.max(0.15, ends[0] - 0.25);
+  const lastStart = starts[starts.length - 1];
+  if (starts.length > ends.length || (lastStart !== undefined && !ends.some((e) => e > lastStart)) ) { if (lastStart > from + 1) to = Math.min(to, lastStart + 0.4); }
+  if (to - from < 1.5) { from = 0.15; to = c.duration - 0.1; }
+  return { from, len: Math.max(1, Math.min(25, to - from)) };
+}
+
 /* ---------- music ---------- */
 
 // Envato downloads come as several cuts of one track (full, 60s, 30s, loop...): group them by name
@@ -362,6 +419,15 @@ async function chooseMusic() {
     files = (await api("GET", "/api/admin/music?urls=1")).tracks;
   }
   if (!files.length) die("אין שירים בספריית המוזיקה");
+  if (opt.musicPath) {
+    const f = files.find((x) => x.path === opt.musicPath);
+    if (f) {
+      if (!f.local) { f.local = path.join(MUS, f.path.replace(/[\\/]/g, "__")); if (!fs.existsSync(f.local)) await download(f.url, f.local); }
+      const d = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f.local], { capture: true })).toString().trim());
+      return { file: f.path, local: f.local, duration: d, title: path.basename(f.path).replace(AUDIO_EXT, "") };
+    }
+    log(`השיר ${opt.musicPath} לא נמצא, בוחר אחר`);
+  }
 
   // Event type, then mood (summary defaults to מרגשים)
   const typeOf = (p) => p.split("/").length >= 3 ? p.split("/")[0] : "";

@@ -279,7 +279,8 @@ async function api(req, env, url) {
       await db(env, "PATCH", `edits?id=eq.${ed.id}`, { body: { r2_key: key } });
       // Report next to the video: music used (for the Envato license), clips, length
       const report = { music: Array.isArray(b.music) ? b.music.slice(0, 20) : [], clips: Array.isArray(b.clips) ? b.clips.slice(0, 300) : [],
-        durationSec: Number(b.durationSec || 0) || null, createdAt: new Date().toISOString() };
+        durationSec: Number(b.durationSec || 0) || null, createdAt: new Date().toISOString(),
+        options: b.options && typeof b.options === "object" ? JSON.parse(JSON.stringify(b.options).slice(0, 20000)) : {} };
       await env.VIDEOS.put(key + ".json", JSON.stringify(report), { httpMetadata: { contentType: "application/json" } });
       return json({ id: ed.id, uploadUrl: await presignR2(env, "PUT", key, 6 * 3600) });
     }
@@ -296,8 +297,11 @@ async function api(req, env, url) {
     if (m === "POST" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edit-request$/))) {
       const ev = await eventBySlug(env, r[1]);
       const b = await readJson(req).catch(() => ({}));
+      const ids = (a) => (Array.isArray(a) ? a.filter((x) => /^[0-9a-f-]{36}$/.test(x)).slice(0, 300) : []);
       const reqBody = { mood: String(b.mood || "").slice(0, 40), length: Math.min(180, Math.max(15, Number(b.length) || 60)),
-        seed: String(Date.now()), requestedAt: new Date().toISOString() };
+        seed: b.seed !== undefined && b.seed !== null ? String(b.seed).slice(0, 40) : String(Date.now()),
+        musicPath: b.musicPath ? (musicPath(String(b.musicPath)) || "") : "",
+        exclude: ids(b.exclude), endSound: ids(b.endSound), requestedAt: new Date().toISOString() };
       await env.VIDEOS.put(`autoedit-requests/${ev.slug}.json`, JSON.stringify(reqBody), { httpMetadata: { contentType: "application/json" } });
       return json({ ok: true });
     }
@@ -354,6 +358,8 @@ async function api(req, env, url) {
         return {
           id: e.id, moment: e.moment, status: e.status, createdAt: e.created_at, approvedAt: e.approved_at,
           music: report.music || [], clips: (report.clips || []).length, durationSec: report.durationSec || null,
+          usedClips: [...new Set((report.clips || []).map((c) => c.id))], endSound: (report.clips || []).filter((c) => c.sound).map((c) => c.id),
+          options: report.options || {},
           url: await presignR2(env, "GET", e.r2_key, 6 * 3600),
           downloadUrl: await presignR2(env, "GET", e.r2_key, 6 * 3600,
             { "response-content-disposition": `attachment; filename="${ev.slug}-${e.id.slice(0, 6)}.mp4"` }),
