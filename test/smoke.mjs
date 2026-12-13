@@ -2,7 +2,7 @@
 import worker, { purgeRaw } from "../worker/src/index.js";
 
 const tables = { events: [], guests: [], videos: [], edits: [], invitees: [] };
-const r2 = new Map();
+const r2 = new Map(), r2body = new Map();
 let n = 0;
 const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
 
@@ -13,7 +13,7 @@ globalThis.fetch = async (url, init = {}) => {
   const filters = [...u.searchParams].filter(([k]) => !["select", "order"].includes(k));
   const match = (r) => filters.every(([k, v]) =>
     v === "is.null" ? r[k] == null : v === "not.is.null" ? r[k] != null :
-    v.startsWith("in.(") ? v.slice(4, -1).split(",").includes(String(r[k])) : String(r[k]) === v.replace(/^eq\./, ""));
+    v.startsWith("neq.") ? String(r[k]) !== v.slice(4) : v.startsWith("in.(") ? v.slice(4, -1).split(",").includes(String(r[k])) : String(r[k]) === v.replace(/^eq\./, ""));
   const method = init.method || "GET";
   const ok = (d) => new Response(JSON.stringify(d), { status: 200 });
   if (method === "GET") return ok(rows.filter(match).map((r) => (table === "videos" ? { ...r, guests: tables.guests.find((g) => g.id === r.guest_id) } : r)));
@@ -29,7 +29,7 @@ globalThis.fetch = async (url, init = {}) => {
 const env = {
   SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_KEY: "k", R2_ACCOUNT_ID: "acc", R2_BUCKET: "vishare-videos",
   R2_ACCESS_KEY_ID: "AK", R2_SECRET_ACCESS_KEY: "SK", ADMIN_TOKEN: "admin",
-  VIDEOS: { list: async ({ prefix }) => ({ objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ key: k, size: r2.get(k) })), truncated: false }), head: async (k) => (r2.has(k) ? { size: r2.get(k) } : null), delete: async (k) => [].concat(k).forEach((x) => r2.delete(x)) },
+  VIDEOS: { list: async ({ prefix }) => ({ objects: [...r2.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ key: k, size: r2.get(k) })), truncated: false }), head: async (k) => (r2.has(k) ? { size: r2.get(k) } : null), put: async (k, v) => { r2.set(k, 1); r2body.set(k, v); }, get: async (k) => (r2body.has(k) ? { text: async () => r2body.get(k) } : null), delete: async (k) => [].concat(k).forEach((x) => r2.delete(x)) },
   ASSETS: { fetch: async (req) => new Response("asset:" + new URL(req.url).pathname) },
 };
 const call = async (method, path, body, token) => {
@@ -96,6 +96,24 @@ r = await call("PUT", "/api/couple/invitees", { invitees: [{ phone: "0501000001"
 assert(r.status === 400 && r.data.error.includes("עד 2"), "guest list over the package quota is refused");
 assert((await call("GET", "/api/couple/invitees", null, ctok)).data.invitees.length === 1, "refused upload keeps the previous list");
 tables.events.find((e) => e.slug === "dana-david").invited_count = 0;
+
+// --- edits: pipeline upload -> ready -> approve -> couple sees it ---
+r = await call("POST", "/api/admin/events/dana-david/edits", { moment: "סיכום האירוע", music: [{ track: "Happy Day", file: "חתונה/ריקודים/happy-day-60s.mp3" }], clips: [{ id: "a" }], durationSec: 58 }, "admin");
+const edId = r.data.id;
+assert(r.status === 200 && r.data.uploadUrl.includes("/vishare-videos/edits/dana-david/"), "edit upload url");
+assert((await call("GET", "/api/admin/events/dana-david/edits", null, "admin")).data.edits.length === 0, "draft edit hidden until ready");
+assert((await call("POST", `/api/admin/edits/${edId}/ready`, null, "admin")).status === 409, "ready refused before file exists");
+r2.set(`edits/dana-david/${edId}.mp4`, 5000);
+assert((await call("POST", `/api/admin/edits/${edId}/ready`, null, "admin")).status === 200, "edit ready");
+r = await call("GET", "/api/admin/events/dana-david/edits", null, "admin");
+assert(r.data.edits[0].status === "waiting" && r.data.edits[0].music[0].track === "Happy Day" && r.data.edits[0].durationSec === 58, "admin lists edit with music report");
+assert(!(await call("GET", "/api/couple", null, ctok)).data.edits.length, "couple does not see unapproved edit");
+assert((await call("POST", `/api/admin/edits/${edId}/approve`, {}, "admin")).data.status === "approved", "approve edit");
+assert((await call("GET", "/api/couple", null, ctok)).data.edits.length === 1, "couple sees approved edit");
+assert((await call("POST", `/api/admin/edits/${edId}/approve`, { undo: true }, "admin")).data.status === "waiting", "undo approval");
+assert((await call("POST", `/api/admin/edits/${edId}/approve`, {}, "nope")).status === 401, "edits need admin");
+assert((await call("DELETE", `/api/admin/edits/${edId}`, null, "admin")).status === 200 && !r2.has(`edits/dana-david/${edId}.mp4`), "reject edit deletes file");
+
 // --- music library ---
 r = await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/song.mp3" }, "admin");
 assert(r.status === 200 && r.data.uploadUrl.includes("/vishare-videos/music/"), "music upload url for event/mood/file");
@@ -105,6 +123,7 @@ assert((await call("POST", "/api/admin/music/upload", { path: "חתונה/ריק
 r2.set("music/חתונה/ריקודים/song.mp3", 123);
 r = await call("GET", "/api/admin/music", null, "admin");
 assert(r.data.tracks.length === 1 && r.data.tracks[0].path === "חתונה/ריקודים/song.mp3", "music list");
+assert((await call("GET", "/api/admin/music?urls=1", null, "admin")).data.tracks[0].url.includes("X-Amz-Signature="), "music list with download links");
 assert((await call("DELETE", "/api/admin/music?path=" + encodeURIComponent("חתונה/ריקודים/song.mp3"), null, "admin")).status === 200 && !r2.has("music/חתונה/ריקודים/song.mp3"), "music delete");
 // --- raw video retention ---
 r = await call("POST", "/api/admin/events", { slug: "old", couple_names: "ישן", event_date: "2026-01-01", upload_closes_at: "2026-01-03T18:00:00Z" }, "admin");

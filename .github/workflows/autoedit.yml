@@ -1,0 +1,58 @@
+# Auto-edit (pilot): GitHub -> Actions -> "VISHARE auto-edit" -> Run workflow.
+# Needs the repository secret ADMIN_TOKEN (same value as the Worker's ADMIN_TOKEN).
+# The finished video goes to the admin page as "waiting for approval"; it is also attached to the run.
+name: VISHARE auto-edit
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "מזהה האירוע (כמו בלינק: vishare.co.il/e/<slug>)"
+        required: true
+      moment:
+        description: "שם הסרטון"
+        default: "סיכום האירוע"
+      length:
+        description: "אורך יעד בשניות"
+        default: "60"
+      mood:
+        description: "אווירת מוזיקה (ריק = מרגשים). למשל: ריקודים, סלואו"
+        default: ""
+      seed:
+        description: "גרסה (שנו מספר כדי לקבל שיר ובחירה אחרים)"
+        default: "1"
+      upload:
+        description: "להעלות לממשק הניהול לאישור"
+        type: boolean
+        default: true
+
+jobs:
+  edit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Edit
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          VISHARE_URL: ${{ vars.VISHARE_URL }}
+          SLUG: ${{ inputs.slug }}
+          MOMENT: ${{ inputs.moment }}
+          LENGTH: ${{ inputs.length }}
+          MOOD: ${{ inputs.mood }}
+          SEED: ${{ inputs.seed }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -- --slug "$SLUG" --moment "$MOMENT" --length "$LENGTH" --seed "$SEED" --preset medium
+          [ -n "$MOOD" ] && set -- "$@" --mood "$MOOD"
+          [ "$UPLOAD" = "true" ] || set -- "$@" --no-upload
+          node pipeline/autoedit.mjs "$@"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vishare-${{ inputs.slug }}-${{ inputs.seed }}
+          path: work/out/
+          retention-days: 14

@@ -268,6 +268,60 @@ async function api(req, env, url) {
       return json({ coupleLink: `${url.origin}/couple#${coupleToken}` });
     }
 
+    // ---- Edited videos (auto-edit pipeline -> LOCO approval -> couple page) ----
+    // The pipeline asks for an upload link; the edit stays 'draft' until the file is in R2.
+    if (m === "POST" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edits$/))) {
+      const ev = await eventBySlug(env, r[1]);
+      const b = await readJson(req);
+      const moment = String(b.moment || "").trim().slice(0, 40) || "סיכום האירוע";
+      const [ed] = await db(env, "POST", "edits", { body: { event_id: ev.id, moment, status: "draft" } });
+      const key = `edits/${ev.slug}/${ed.id}.mp4`;
+      await db(env, "PATCH", `edits?id=eq.${ed.id}`, { body: { r2_key: key } });
+      // Report next to the video: music used (for the Envato license), clips, length
+      const report = { music: Array.isArray(b.music) ? b.music.slice(0, 20) : [], clips: Array.isArray(b.clips) ? b.clips.slice(0, 300) : [],
+        durationSec: Number(b.durationSec || 0) || null, createdAt: new Date().toISOString() };
+      await env.VIDEOS.put(key + ".json", JSON.stringify(report), { httpMetadata: { contentType: "application/json" } });
+      return json({ id: ed.id, uploadUrl: await presignR2(env, "PUT", key, 6 * 3600) });
+    }
+    if (m === "POST" && (r = p.match(/^\/api\/admin\/edits\/([0-9a-f-]{36})\/ready$/))) {
+      const ed = await editById(env, r[1]);
+      if (!(await env.VIDEOS.head(ed.r2_key))) throw new HttpError(409, "הקובץ עוד לא עלה");
+      await db(env, "PATCH", `edits?id=eq.${ed.id}`, { body: { status: "waiting" } });
+      return json({ ok: true });
+    }
+    if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edits$/))) {
+      const ev = await eventBySlug(env, r[1]);
+      const rows = await db(env, "GET", `edits?event_id=eq.${ev.id}&status=neq.draft&select=*&order=created_at.desc`);
+      const out = await Promise.all(rows.filter((e) => e.r2_key).map(async (e) => {
+        let report = {};
+        try { const o = await env.VIDEOS.get(e.r2_key + ".json"); if (o) report = JSON.parse(await o.text()); } catch {}
+        return {
+          id: e.id, moment: e.moment, status: e.status, createdAt: e.created_at, approvedAt: e.approved_at,
+          music: report.music || [], clips: (report.clips || []).length, durationSec: report.durationSec || null,
+          url: await presignR2(env, "GET", e.r2_key, 6 * 3600),
+          downloadUrl: await presignR2(env, "GET", e.r2_key, 6 * 3600,
+            { "response-content-disposition": `attachment; filename="${ev.slug}-${e.id.slice(0, 6)}.mp4"` }),
+        };
+      }));
+      return json({ edits: out });
+    }
+    // Approve (the couple sees it) or take the approval back
+    if (m === "POST" && (r = p.match(/^\/api\/admin\/edits\/([0-9a-f-]{36})\/approve$/))) {
+      const ed = await editById(env, r[1]);
+      if (ed.status === "draft") throw new HttpError(409, "הסרטון עוד לא מוכן");
+      const b = await readJson(req).catch(() => ({}));
+      const body = b && b.undo ? { status: "waiting", approved_at: null } : { status: "approved", approved_at: new Date().toISOString() };
+      await db(env, "PATCH", `edits?id=eq.${ed.id}`, { body });
+      return json({ status: body.status });
+    }
+    // Reject an edit: removes the file and the row
+    if (m === "DELETE" && (r = p.match(/^\/api\/admin\/edits\/([0-9a-f-]{36})$/))) {
+      const ed = await editById(env, r[1]);
+      if (ed.r2_key) await env.VIDEOS.delete([ed.r2_key, ed.r2_key + ".json"]);
+      await db(env, "DELETE", `edits?id=eq.${ed.id}`);
+      return json({ ok: true });
+    }
+
     // ---- Music library (R2 music/<event type>/<mood>/<file>) used by the auto-edit ----
     if (m === "GET" && p === "/api/admin/music") {
       const out = []; let cursor;
@@ -276,6 +330,8 @@ async function api(req, env, url) {
         r2l.objects.forEach((o) => out.push({ path: o.key.slice(6), size: o.size }));
         cursor = r2l.truncated ? r2l.cursor : null;
       } while (cursor);
+      // ?urls=1: download links too (for the auto-edit pipeline)
+      if (url.searchParams.get("urls")) for (const t of out) t.url = await presignR2(env, "GET", "music/" + t.path, 6 * 3600);
       return json({ tracks: out });
     }
     if (m === "POST" && p === "/api/admin/music/upload") {
@@ -416,6 +472,11 @@ async function guestFromAuth(req, env) {
   const [g] = await db(env, "GET", `guests?token_hash=eq.${await sha256(tok)}&select=*`);
   if (!g) throw new HttpError(401, "צריך להיכנס לאירוע מחדש");
   return g;
+}
+async function editById(env, id) {
+  const [e] = await db(env, "GET", `edits?id=eq.${id}&select=*`);
+  if (!e) throw new HttpError(404, "הסרטון הערוך לא נמצא");
+  return e;
 }
 async function ownVideo(env, guest, id) {
   const [v] = await db(env, "GET", `videos?id=eq.${id}&guest_id=eq.${guest.id}&select=*`);

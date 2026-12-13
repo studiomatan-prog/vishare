@@ -175,6 +175,7 @@
              ? `<p style="color:var(--ok);font-weight:700">✓ סימנתם שגיביתם (${fmtDT(e.raw_backed_up_at)})</p><div class="acts"><button class="btn sm ghost" id="unbackup">ביטול הסימון</button></div>`
              : `<p class="sub">כל עוד לא סימנתם שגיביתם, שום דבר לא יימחק. הורידו את כל הסרטונים, שמרו אותם, ואז סמנו.</p><div class="acts"><button class="btn sm" id="backup">גיביתי את החומרים</button></div>`}`}
       </div>
+      <div class="card" id="edits-card"><h2>סרטונים ערוכים</h2><p class="sub">טוען...</p></div>
       <div class="card"><div class="head"><h2>סרטונים</h2>${vids.length ? `<div class="acts"><button class="btn sm" id="dl-all">הורדת הכול</button><button class="btn sm ghost" id="copy-all">העתקת כל הקישורים</button></div>` : ""}</div>
         ${vids.length ? Object.entries(byGuest).map(([k, list]) => { const [n, ph] = k.split("|"); return `<div class="guest"><h3>${esc(n)} <span>${esc(ph)}</span></h3><div class="vids">${list.map((v) => `
           <div class="vid"><video src="${esc(v.url)}#t=0.5" preload="metadata" controls playsinline></video>
@@ -223,6 +224,7 @@
       if (!confirm("למחוק את הסרטון? אי אפשר לשחזר.")) return;
       try { await api(`/api/admin/videos/${b.dataset.del}`, { method: "DELETE" }); toast("נמחק"); await load(); openEvent(slug); } catch (err) { toast(err.message); }
     }));
+    loadEdits(slug);
     const all = $("dl-all");
     if (all) all.onclick = async () => {
       toast(`מוריד ${vids.length} סרטונים. אם הדפדפן שואל, אשרו הורדה של כמה קבצים.`);
@@ -231,6 +233,36 @@
     const ca = $("copy-all");
     if (ca) ca.onclick = () => copy(vids.map((v) => v.downloadUrl).join("\n"));
   }
+  /* ---------- edited videos: approve before the couple sees them ---------- */
+  async function loadEdits(slug) {
+    const box = $("edits-card"); if (!box) return;
+    let list;
+    try { list = (await api(`/api/admin/events/${slug}/edits`)).edits; } catch (err) { box.innerHTML = `<h2>סרטונים ערוכים</h2><p class="empty">${esc(err.message)}</p>`; return; }
+    const howTo = `<p class="sub">ליצירת סרטון: GitHub ← Actions ← VISHARE auto-edit ← Run workflow, עם המזהה <b dir="ltr" style="white-space:nowrap">${esc(slug)}</b>. הסרטון יופיע כאן לאישור.</p>`;
+    box.innerHTML = `<h2>סרטונים ערוכים</h2>${list.length ? list.map((x) => `
+      <div class="edit">
+        <video src="${esc(x.url)}" preload="metadata" controls playsinline></video>
+        <div class="einfo">
+          <div class="head"><b>${esc(x.moment)}</b>${x.status === "waiting" ? '<span class="pill" style="color:var(--orange,#C96A22);background:rgba(201,106,34,.12)">ממתין לאישור</span>' : '<span class="pill" style="color:var(--ok);background:rgba(46,138,87,.12)">אושר · הזוג רואה</span>'}</div>
+          <p class="sub">${x.durationSec ? `${Math.round(x.durationSec)} שניות · ` : ""}${x.clips} שוטים · נוצר ${fmtDT(x.createdAt)}</p>
+          ${x.music.length ? `<div class="music"><span>מוזיקה (לרשום רישיון Envato לאירוע הזה):</span>${x.music.map((m) => `<div><b>${esc(m.track)}</b> <small dir="ltr">${esc(m.file || "")}</small></div>`).join("")}</div>` : ""}
+          <div class="acts">${x.status === "waiting" ? `<button class="btn sm" data-approve="${x.id}">אישור ושליחה לזוג</button>` : `<button class="btn sm ghost" data-unapprove="${x.id}">ביטול אישור</button>`}
+            <a class="btn sm ghost" href="${esc(x.downloadUrl)}" download>הורדה</a>
+            <button class="btn sm ghost" data-reject="${x.id}">מחיקה</button></div>
+        </div></div>`).join("") : `<p class="empty">עוד אין סרטונים ערוכים.</p>`}${howTo}`;
+    const act = async (fn, msg) => { try { await fn(); toast(msg); loadEdits(slug); } catch (err) { toast(err.message); } };
+    box.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = () => {
+      const x = list.find((e) => e.id === b.dataset.approve);
+      if (!confirm(`לאשר את "${x.moment}"? הזוג יראה אותו בדף שלו.${x.music.length ? "\n\nלפני כן: לרשום רישיון Envato לאירוע הזה עבור:\n" + x.music.map((m) => "• " + m.track).join("\n") : ""}`)) return;
+      act(() => api(`/api/admin/edits/${x.id}/approve`, { method: "POST", body: {} }), "אושר. הזוג רואה את הסרטון");
+    }));
+    box.querySelectorAll("[data-unapprove]").forEach((b) => (b.onclick = () => act(() => api(`/api/admin/edits/${b.dataset.unapprove}/approve`, { method: "POST", body: { undo: true } }), "האישור בוטל")));
+    box.querySelectorAll("[data-reject]").forEach((b) => (b.onclick = () => {
+      if (!confirm("למחוק את הסרטון הערוך? אפשר תמיד ליצור חדש.")) return;
+      act(() => api(`/api/admin/edits/${b.dataset.reject}`, { method: "DELETE" }), "נמחק");
+    }));
+  }
+
   function closeDrawer() { $("drawer").hidden = $("scrim").hidden = true; $("drawer").innerHTML = ""; }
   $("scrim").onclick = closeDrawer;
   document.addEventListener("keydown", (k) => { if (k.key === "Escape") { closeDrawer(); $("modal").hidden = true; } });

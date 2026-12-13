@@ -1,7 +1,7 @@
 # VISHARE – notes for Claude
 
 Product: wedding/event guests open a link (no app), film the couple, videos upload straight to R2.
-After uploads close, an auto-edit pipeline (not built yet) makes moment videos; LOCO approves before the couple gets them.
+After uploads close, an auto-edit pipeline (pilot: one summary video, see below) makes moment videos; LOCO approves before the couple gets them.
 Owner: LOCO GROUP (Matan & Jenia). All user-facing text is Hebrew, RTL.
 
 ## Stack (no npm dependencies on purpose)
@@ -18,6 +18,15 @@ Owner: LOCO GROUP (Matan & Jenia). All user-facing text is Hebrew, RTL.
 ## Built
 Guest page (/e/<slug>), couple page (/couple#token: link+message, WhatsApp share, sign PDF/QR, Excel guest list -> invitees table, all guest videos, edited videos), admin page (/admin: events, create, links + QR, close time, videos by guest, download, delete).
 Supabase note: tables needed explicit `grant ... to service_role` (project created without auto-grant).
+
+## Auto-edit (pilot, built)
+`pipeline/autoedit.mjs` (Node + ffmpeg, no deps) runs from GitHub Actions (`.github/workflows/autoedit.yml`, Run workflow with the event slug;
+repo secret ADMIN_TOKEN, optional repo variable VISHARE_URL). One summary video per run: clips scored every 0.25s (blurdetect, scene jumps,
+brightness), best window per clip, chronological, cuts on the music beat, 1080x1920 (landscape = blurred fill, iPhone HDR tone-mapped),
+logo 1s..4s lower-left, loudnorm -14. Music from R2 music/<event type>/<mood> (summary default מרגשים), Envato cuts grouped by name,
+cut closest to target length (a cut within ±30% becomes the video length = natural ending). Local test: `--dir clips --music-dir dir --no-upload`.
+Upload: POST /api/admin/events/:slug/edits (draft + presigned PUT, report JSON next to the mp4 in R2 with music+clips) -> /ready (waiting)
+-> admin card "סרטונים ערוכים": approve (couple sees it) / undo / delete. Per-moment reels (חופה, ריקודים...) not split yet.
 
 ## Print materials
 Every sign generated on the couple page carries LOCO's booking line: BRAND in public/couple.js
@@ -43,4 +52,4 @@ Raw guest videos are deleted by the daily cron 30 days after uploads close, ONLY
 - Every edit goes to LOCO for approval before the couple gets it.
 
 ## Not built yet
-WhatsApp Cloud API sending (invite to all invitees not yet sent; end-of-event + morning reminders only to guests who joined; 'video ready'; couple raw-deletion warning) — templates drafted in chat, auto-edit pipeline with approval flow, resumable/multipart uploads.
+WhatsApp Cloud API sending (invite to all invitees not yet sent; end-of-event + morning reminders only to guests who joined; 'video ready'; couple raw-deletion warning) — templates drafted in chat, per-moment reels in the auto-edit (only one summary video now), resumable/multipart uploads.
