@@ -23,7 +23,9 @@ Supabase note: tables needed explicit `grant ... to service_role` (project creat
 `pipeline/autoedit.mjs` (Node + ffmpeg, no deps) runs from GitHub Actions (`.github/workflows/autoedit.yml`, Run workflow with the event slug;
 repo secret ADMIN_TOKEN, optional repo variable VISHARE_URL). One summary video per run: clips scored every 0.25s (blurdetect, scene jumps,
 brightness), best window per clip, chronological, cuts on the music beat, 1080x1920 (landscape = blurred fill, iPhone HDR tone-mapped),
-logo 1s..4s lower-left, loudnorm -14. Music from R2 music/<event type>/<mood> (summary default מרגשים), Envato cuts grouped by name,
+logo 1s..4s lower-left, loudnorm -14. Transitions (--transitions dynamic|soft|none, admin "גרסה חדשה" select): dynamic = hard cuts with a 7% zoom punch on the beat
+and an xfade (smoothleft/fadewhite/zoomin/circleopen/hblur...) on about every second cut, starting at the beat cut (outgoing shot rendered longer);
+soft = dissolve on every cut; into greetings always dissolve. All shots go through one xfade chain (hard cut = 1-frame fade). Music from R2 music/<event type>/<mood> (summary default מרגשים), Envato cuts grouped by name,
 cut closest to target length (a cut within ±30% becomes the video length = natural ending). Local test: `--dir clips --music-dir dir --no-upload`.
 Upload: POST /api/admin/events/:slug/edits (draft + presigned PUT, report JSON next to the mp4 in R2 with music+clips) -> /ready (waiting)
 -> admin card "סרטונים ערוכים": approve (couple sees it) / undo / delete. Per-moment reels (חופה, ריקודים...) not split yet.

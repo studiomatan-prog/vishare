@@ -38,6 +38,7 @@ const opt = {
   length: Number(args.length || 60),         // target seconds
   greetings: args.greetings !== "no",
   stabilize: !!args.stabilize,
+  transitions: ["dynamic", "soft", "none"].includes(args.transitions) ? args.transitions : "dynamic",
   preset: args.preset || "veryfast",
   seed: args.seed === true ? "" : String(args.seed || ""),
   skipMoments: listArg(args["skip-moments"]), // summary of what's left when some moments got their own video
@@ -66,6 +67,7 @@ if (args.auto) {
       if (e.exclude?.length) a.push("--exclude", e.exclude.join(","));
       if (e.endSound?.length) a.push("--end-sound", e.endSound.join(","));
       if (j.skip?.length) a.push("--skip-moments", j.skip.join(","));
+      if (e.transitions) a.push("--transitions", e.transitions);
       const code = await new Promise((res) => spawn(process.execPath, a, { stdio: "inherit" }).on("close", res));
       if (code !== 0) { failed++; log(`${e.slug} / ${j.moment} נכשל`); }
     }
@@ -154,16 +156,25 @@ log(`${plan.length} שוטים מתוך ${new Set(plan.map((p) => p.clip.id)).si
 
 /* ---------- 5. render ---------- */
 const list = [];
+// Transitions (CapCut style). The cut points stay on the beat: a transition starts at the cut,
+// the outgoing shot runs a little longer underneath it. Hard cuts get a short zoom "punch" instead.
+const shots = [...plan.map((p) => ({ ...p, end: false })), ...ending.map((c) => ({ clip: c, from: c.speech.from, frames: Math.round(c.speech.len * FPS), end: true }))];
+const trans = shots.map((sh, k) => (k === 0 ? null : transitionFor(k, shots[k - 1], sh)));
+const anyTrans = trans.some(Boolean);
+// frames the outgoing shot runs under the next one (a hard cut inside the xfade chain needs 2 frames to blend)
+const tFrames = (t) => (t ? Math.round(t.d * FPS) + 1 : anyTrans ? 2 : 0);
+const segFiles = [];
 for (let i = 0; i < plan.length; i++) {
   const s = plan[i], out = path.join(SEGS, `s${String(i).padStart(3, "0")}.mp4`);
-  await renderSegment(s, out);
-  list.push(`file '${out.replace(/'/g, "'\\''")}'`);
+  await renderSegment(s, out, { extra: tFrames(trans[i + 1]), punch: opt.transitions === "dynamic" && i > 0 && !trans[i] });
+  list.push(`file '${out.replace(/'/g, "'\\''")}'`); segFiles.push(out);
 }
 // Ending: each greeting as one shot, video + its own audio
 const endAudio = [];
 for (let i = 0; i < ending.length; i++) {
   const c = ending[i], frames = Math.round(c.speech.len * FPS), out = path.join(SEGS, `e${String(i).padStart(3, "0")}.mp4`);
-  await renderSegment({ clip: c, from: c.speech.from, frames }, out);
+  await renderSegment({ clip: c, from: c.speech.from, frames }, out, { extra: tFrames(trans[plan.length + i + 1]) });
+  segFiles.push(out);
   list.push(`file '${out.replace(/'/g, "'\\''")}'`);
   const wav = path.join(SEGS, `e${i}.wav`);
   await run("ffmpeg", ["-y", "-v", "error", "-ss", c.speech.from.toFixed(3), "-t", (frames / FPS).toFixed(3), "-i", c.file, "-vn",
@@ -179,7 +190,22 @@ if (endAudio.length) {
 }
 fs.writeFileSync(path.join(SEGS, "list.txt"), list.join("\n"));
 const joined = path.join(opt.work, "joined.mp4");
-await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", path.join(SEGS, "list.txt"), "-c", "copy", joined]);
+if (!anyTrans) {
+  await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", path.join(SEGS, "list.txt"), "-c", "copy", joined]);
+} else {
+  // One xfade chain; a hard cut is a 1-frame fade (keeps every shot in the same chain)
+  let graph = "", prev = "[0:v]", t = 0;
+  for (let k = 1; k < shots.length; k++) {
+    t += shots[k - 1].frames / FPS;
+    const tr = trans[k] || { type: "fade", d: 1 / FPS };   // hard cut
+    const outL = k === shots.length - 1 ? "[v]" : `[x${k}]`;
+    graph += `${prev}[${k}:v]xfade=transition=${tr.type}:duration=${tr.d.toFixed(4)}:offset=${t.toFixed(4)}${outL};`;
+    prev = outL;
+  }
+  if (shots.length === 1) graph = "[0:v]null[v];";
+  await run("ffmpeg", ["-y", "-v", "error", ...segFiles.flatMap((f) => ["-i", f]), "-filter_complex", graph.slice(0, -1), "-map", "[v]",
+    "-c:v", "libx264", "-preset", opt.preset, "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(FPS), joined]);
+}
 
 const outName = `${event.slug}-${slugify(opt.moment)}.mp4`;
 const final = path.join(OUT, outName);
@@ -206,7 +232,7 @@ const report = {
   music: [{ track: track.title, file: track.file, cut: path.basename(track.file), bpm: Math.round(60 / beats.period) }],
   clips: [...plan.map((p) => ({ id: p.clip.id, guest: p.clip.guest, kind: p.clip.kind, file: path.basename(p.clip.file), from: Number(p.from.toFixed(2)), sec: Number((p.frames / FPS).toFixed(2)) })),
     ...ending.map((c) => ({ id: c.id, guest: c.guest, kind: c.kind, file: path.basename(c.file), from: Number(c.speech.from.toFixed(2)), sec: Number(c.speech.len.toFixed(2)), sound: true }))],
-  options: { mode: MODE, skipMoments: opt.skipMoments, seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
+  options: { transitions: opt.transitions, mode: MODE, skipMoments: opt.skipMoments, seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
 };
 fs.writeFileSync(path.join(OUT, outName.replace(/\.mp4$/, ".json")), JSON.stringify(report, null, 2));
 log(`מוכן: ${final} (${(fs.statSync(final).size / 1e6).toFixed(1)}MB)`);
@@ -394,26 +420,44 @@ function planCuts(cs, bt, len) {
   });
 }
 
-async function renderSegment(s, out) {
+// Which transition goes into shot k. dynamic: on about every second cut, a varied CapCut-like mix
+// (slides, white flash, zoom, circle, blur); soft: a gentle dissolve on every cut; none: hard cuts only.
+// Into and between greetings: always a soft dissolve.
+function transitionFor(k, prev, cur) {
+  if (opt.transitions === "none") return null;
+  if (cur.end) return { type: "dissolve", d: 0.4 };
+  if (opt.transitions === "soft") return { type: "dissolve", d: 0.35 };
+  const h = hash(`${event.slug}|${opt.seed}|${k}`);
+  if (k % 2 === 1 && h % 5 !== 0) return null;                    // mostly hard cuts with a punch, transitions in between
+  const kinds = [["smoothleft", 0.3], ["fadewhite", 0.36], ["zoomin", 0.3], ["smoothright", 0.3], ["circleopen", 0.4],
+    ["hblur", 0.3], ["smoothup", 0.3], ["slideleft", 0.3]];
+  const [type, d] = kinds[h % kinds.length];
+  return { type, d };
+}
+
+async function renderSegment(s, out, { extra = 0, punch = false } = {}) {
   const c = s.clip;
+  const total = s.frames + extra;
+  // Punch-in: starts 7% zoomed in and settles back in 0.35s (on the beat)
+  const zoom = punch ? `,scale=w='${W}*(1+0.07*max(0\\,1-t/0.35))':h=-2:eval=frame,crop=${W}:${H}` : "";
   const pre = [];
   if (c.hdr) pre.push("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p");
   if (opt.stabilize) pre.push("deshake");
   pre.push(`fps=${FPS}`);
   const grade = "eq=contrast=1.04:saturation=1.08";
   const vf = c.portrait
-    ? `[0:v]${pre.join(",")},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,${grade}[v]`
+    ? `[0:v]${pre.join(",")},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,${grade}${zoom}[v]`
     : `[0:v]${pre.join(",")},split[a][b];` +
       `[a]scale=${W / 4}:${H / 4}:force_original_aspect_ratio=increase,crop=${W / 4}:${H / 4},boxblur=12:2,eq=brightness=-0.06:saturation=1.1,scale=${W}:${H}[bg];` +
-      `[b]scale=${W}:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,${grade}[v]`;
+      `[b]scale=${W}:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,${grade}${zoom}[v]`;
   await run("ffmpeg", ["-y", "-v", "error", "-ss", s.from.toFixed(3), "-i", c.file, "-filter_complex", vf, "-map", "[v]",
-    "-frames:v", String(s.frames), "-an", "-c:v", "libx264", "-preset", opt.preset, "-crf", "17", "-pix_fmt", "yuv420p",
+    "-frames:v", String(total), "-an", "-c:v", "libx264", "-preset", opt.preset, "-crf", "17", "-pix_fmt", "yuv420p",
     "-r", String(FPS), "-video_track_timescale", "15360", out]);
   // A clip that ran out early: pad with its last frame so the beat grid stays exact
   const got = Number((await run("ffprobe", ["-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", out], { capture: true })).toString().trim());
-  if (got < s.frames) {
+  if (got < total) {
     const tmp = out.replace(/\.mp4$/, "-pad.mp4");
-    await run("ffmpeg", ["-y", "-v", "error", "-i", out, "-vf", `tpad=stop_mode=clone:stop=${s.frames - got}`, "-frames:v", String(s.frames),
+    await run("ffmpeg", ["-y", "-v", "error", "-i", out, "-vf", `tpad=stop_mode=clone:stop=${total - got}`, "-frames:v", String(total),
       "-c:v", "libx264", "-preset", opt.preset, "-crf", "17", "-pix_fmt", "yuv420p", "-r", String(FPS), "-video_track_timescale", "15360", tmp]);
     fs.renameSync(tmp, out);
   }
