@@ -13,7 +13,7 @@ globalThis.fetch = async (url, init = {}) => {
   const filters = [...u.searchParams].filter(([k]) => !["select", "order"].includes(k));
   const match = (r) => filters.every(([k, v]) =>
     v === "is.null" ? r[k] == null : v === "not.is.null" ? r[k] != null :
-    v.startsWith("neq.") ? String(r[k]) !== v.slice(4) : v.startsWith("in.(") ? v.slice(4, -1).split(",").includes(String(r[k])) : String(r[k]) === v.replace(/^eq\./, ""));
+    v.startsWith("lt.") ? String(r[k]) < v.slice(3) : v.startsWith("gt.") ? String(r[k]) > v.slice(3) : v.startsWith("neq.") ? String(r[k]) !== v.slice(4) : v.startsWith("in.(") ? v.slice(4, -1).split(",").includes(String(r[k])) : String(r[k]) === v.replace(/^eq\./, ""));
   const method = init.method || "GET";
   const ok = (d) => new Response(JSON.stringify(d), { status: 200 });
   if (method === "GET") return ok(rows.filter(match).map((r) => (table === "videos" ? { ...r, guests: tables.guests.find((g) => g.id === r.guest_id) } : r)));
@@ -113,6 +113,24 @@ assert((await call("GET", "/api/couple", null, ctok)).data.edits.length === 1, "
 assert((await call("POST", `/api/admin/edits/${edId}/approve`, { undo: true }, "admin")).data.status === "waiting", "undo approval");
 assert((await call("POST", `/api/admin/edits/${edId}/approve`, {}, "nope")).status === 401, "edits need admin");
 assert((await call("DELETE", `/api/admin/edits/${edId}`, null, "admin")).status === 200 && !r2.has(`edits/dana-david/${edId}.mp4`), "reject edit deletes file");
+
+// --- automatic edit after the event + "new version" requests ---
+tables.events.find((e) => e.slug === "dana-david").upload_closes_at = new Date(Date.now() - 3600e3).toISOString();
+assert((await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "no videos -> nothing to edit");
+tables.videos.push({ id: uuid(), event_id: tables.events.find((e) => e.slug === "dana-david").id, status: "uploaded", r2_key: "events/dana-david/x.mp4", kind: "clip" });
+r = await call("GET", "/api/admin/autoedit/pending", null, "admin");
+assert(r.data.events.length === 1 && r.data.events[0].slug === "dana-david", "closed event with videos is pending");
+tables.edits.push({ id: uuid(), event_id: tables.events.find((e) => e.slug === "dana-david").id, status: "draft", created_at: new Date().toISOString() });
+assert((await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "running edit not picked twice");
+tables.edits.at(-1).status = "waiting";
+assert((await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "event with an edit is done");
+assert((await call("POST", "/api/admin/events/dana-david/edit-request", { mood: "ריקודים", length: 45 }, "admin")).status === 200, "request new version");
+r = await call("GET", "/api/admin/autoedit/pending", null, "admin");
+assert(r.data.events[0].mood === "ריקודים" && r.data.events[0].length === 45 && r.data.events[0].seed, "requested version is pending with its options");
+r = await call("POST", "/api/admin/events/dana-david/edits", { moment: "סיכום האירוע" }, "admin");
+r2.set(`edits/dana-david/${r.data.id}.mp4`, 1);
+await call("POST", `/api/admin/edits/${r.data.id}/ready`, null, "admin");
+assert(!r2.has("autoedit-requests/dana-david.json") && (await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "request cleared when the new version is ready");
 
 // --- music library ---
 r = await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/song.mp3" }, "admin");

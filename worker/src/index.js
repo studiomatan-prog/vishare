@@ -287,7 +287,63 @@ async function api(req, env, url) {
       const ed = await editById(env, r[1]);
       if (!(await env.VIDEOS.head(ed.r2_key))) throw new HttpError(409, "הקובץ עוד לא עלה");
       await db(env, "PATCH", `edits?id=eq.${ed.id}`, { body: { status: "waiting" } });
+      const [ev] = await db(env, "GET", `events?id=eq.${ed.event_id}&select=slug`);
+      if (ev) await env.VIDEOS.delete(`autoedit-requests/${ev.slug}.json`); // a "new version" request is done
       return json({ ok: true });
+    }
+
+    // Admin button "גרסה חדשה": the scheduled pipeline picks it up within the hour
+    if (m === "POST" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edit-request$/))) {
+      const ev = await eventBySlug(env, r[1]);
+      const b = await readJson(req).catch(() => ({}));
+      const reqBody = { mood: String(b.mood || "").slice(0, 40), length: Math.min(180, Math.max(15, Number(b.length) || 60)),
+        seed: String(Date.now()), requestedAt: new Date().toISOString() };
+      await env.VIDEOS.put(`autoedit-requests/${ev.slug}.json`, JSON.stringify(reqBody), { httpMetadata: { contentType: "application/json" } });
+      return json({ ok: true });
+    }
+    if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edit-request$/))) {
+      const ev = await eventBySlug(env, r[1]);
+      const o = await env.VIDEOS.get(`autoedit-requests/${ev.slug}.json`);
+      return json({ request: o ? JSON.parse(await o.text()) : null });
+    }
+
+    // What the scheduled pipeline should edit now:
+    //  - events whose uploads closed in the last 7 days, with videos, and no finished edit yet (automatic, after the event)
+    //  - events with a "new version" request from the admin page
+    // An event whose last 3 tries failed (drafts that never got their file) is skipped until someone asks again.
+    if (m === "GET" && p === "/api/admin/autoedit/pending") {
+      const now = Date.now(), out = [];
+      const since = new Date(now - 7 * 864e5).toISOString(), until = new Date(now).toISOString();
+      const closed = await db(env, "GET", `events?upload_closes_at=lt.${until}&upload_closes_at=gt.${since}&raw_purged_at=is.null&select=id,slug`);
+      const reqs = []; let cursor;
+      do {
+        const l = await env.VIDEOS.list({ prefix: "autoedit-requests/", cursor, limit: 1000 });
+        reqs.push(...l.objects.map((o) => o.key)); cursor = l.truncated ? l.cursor : null;
+      } while (cursor);
+      const reqSlugs = reqs.map((k) => k.slice("autoedit-requests/".length).replace(/\.json$/, ""));
+      const slugs = [...new Set([...closed.map((e) => e.slug), ...reqSlugs])];
+      for (const slug of slugs) {
+        const [ev] = await db(env, "GET", `events?slug=eq.${encodeURIComponent(slug)}&select=id,slug,raw_purged_at`);
+        if (!ev || ev.raw_purged_at) continue;
+        const vids = await db(env, "GET", `videos?event_id=eq.${ev.id}&status=eq.uploaded&select=id`);
+        if (!vids.length) continue;
+        const eds = await db(env, "GET", `edits?event_id=eq.${ev.id}&select=status,created_at`);
+        const recentDraft = eds.some((e) => e.status === "draft" && now - Date.parse(e.created_at) < 2 * 3600e3); // still running
+        if (recentDraft) continue;
+        let options = null;
+        if (reqSlugs.includes(slug)) {
+          const o = await env.VIDEOS.get(`autoedit-requests/${slug}.json`);
+          options = o ? JSON.parse(await o.text()) : {};
+          const failed = eds.filter((e) => e.status === "draft" && Date.parse(e.created_at) > Date.parse(options.requestedAt || 0)).length;
+          if (failed >= 3) continue;
+        } else {
+          if (eds.some((e) => e.status !== "draft")) continue;            // already has an edit
+          if (eds.filter((e) => e.status === "draft").length >= 3) continue;
+          options = {};
+        }
+        out.push({ slug, videos: vids.length, ...options });
+      }
+      return json({ events: out });
     }
     if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edits$/))) {
       const ev = await eventBySlug(env, r[1]);

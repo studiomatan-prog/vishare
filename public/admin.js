@@ -238,7 +238,16 @@
     const box = $("edits-card"); if (!box) return;
     let list;
     try { list = (await api(`/api/admin/events/${slug}/edits`)).edits; } catch (err) { box.innerHTML = `<h2>סרטונים ערוכים</h2><p class="empty">${esc(err.message)}</p>`; return; }
-    const howTo = `<p class="sub">ליצירת סרטון: GitHub ← Actions ← VISHARE auto-edit ← Run workflow, עם המזהה <b dir="ltr" style="white-space:nowrap">${esc(slug)}</b>. הסרטון יופיע כאן לאישור.</p>`;
+    let pending = null;
+    try { pending = (await api(`/api/admin/events/${slug}/edit-request`)).request; } catch {}
+    const howTo = `<div class="newver">
+        ${pending ? `<p class="sub" style="color:var(--orange);font-weight:700">⏳ ביקשתם גרסה חדשה (${fmtDT(pending.requestedAt)}). היא תופיע כאן בתוך כשעה.</p>`
+          : `<p class="sub">הסרטון נוצר לבד בתוך כשעה אחרי שההעלאה נסגרת. רוצים גרסה אחרת? בחרו ולחצו.</p>`}
+        <div class="acts">
+          <select id="nv-mood"><option value="">מוזיקה: מרגשים</option><option>ריקודים</option><option>סלואו</option><option>ברכות</option></select>
+          <select id="nv-len"><option value="45">45 שניות</option><option value="60" selected>דקה</option><option value="90">דקה וחצי</option></select>
+          <button class="btn sm" id="nv-go">${pending ? "עדכון הבקשה" : "גרסה חדשה"}</button>
+        </div></div>`;
     box.innerHTML = `<h2>סרטונים ערוכים</h2>${list.length ? list.map((x) => `
       <div class="edit">
         <video src="${esc(x.url)}" preload="metadata" controls playsinline></video>
@@ -250,6 +259,7 @@
             <a class="btn sm ghost" href="${esc(x.downloadUrl)}" download>הורדה</a>
             <button class="btn sm ghost" data-reject="${x.id}">מחיקה</button></div>
         </div></div>`).join("") : `<p class="empty">עוד אין סרטונים ערוכים.</p>`}${howTo}`;
+    $("nv-go").onclick = () => act(() => api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body: { mood: $("nv-mood").value, length: Number($("nv-len").value) } }), "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה");
     const act = async (fn, msg) => { try { await fn(); toast(msg); loadEdits(slug); } catch (err) { toast(err.message); } };
     box.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = () => {
       const x = list.find((e) => e.id === b.dataset.approve);

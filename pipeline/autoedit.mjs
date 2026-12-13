@@ -43,6 +43,22 @@ const opt = {
   upload: !args["no-upload"],
   work: path.resolve(args.work || "work"),
 };
+// --auto: ask the site which events need an edit (uploads closed, or "new version" pressed) and edit each one
+if (args.auto) {
+  if (!opt.token) die("חסר ADMIN_TOKEN (משתנה סביבה)");
+  const { events } = await api("GET", "/api/admin/autoedit/pending");
+  if (!events.length) { log("אין אירועים שמחכים לעריכה"); process.exit(0); }
+  let failed = 0;
+  for (const e of events) {
+    log(`--- ${e.slug} (${e.videos} סרטונים) ---`);
+    const a = [fileURLToPath(import.meta.url), "--slug", e.slug, "--length", String(e.length || opt.length), "--seed", String(e.seed || ""),
+      "--preset", opt.preset, "--work", path.join(opt.work, e.slug)];
+    if (e.mood) a.push("--mood", e.mood);
+    const code = await new Promise((res) => spawn(process.execPath, a, { stdio: "inherit" }).on("close", res));
+    if (code !== 0) { failed++; log(`${e.slug} נכשל`); }
+  }
+  process.exit(failed ? 1 : 0);
+}
 if (!opt.slug && !opt.dir) die("צריך --slug <event> או --dir <folder>");
 if (opt.slug && !opt.token) die("חסר ADMIN_TOKEN (משתנה סביבה)");
 if (opt.dir) opt.upload = opt.upload && !!opt.slug && !!opt.token;

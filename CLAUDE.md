@@ -27,6 +27,9 @@ logo 1s..4s lower-left, loudnorm -14. Music from R2 music/<event type>/<mood> (s
 cut closest to target length (a cut within ±30% becomes the video length = natural ending). Local test: `--dir clips --music-dir dir --no-upload`.
 Upload: POST /api/admin/events/:slug/edits (draft + presigned PUT, report JSON next to the mp4 in R2 with music+clips) -> /ready (waiting)
 -> admin card "סרטונים ערוכים": approve (couple sees it) / undo / delete. Per-moment reels (חופה, ריקודים...) not split yet.
+Runs by itself: `.github/workflows/autoedit-scheduled.yml` hourly (:17) -> GET /api/admin/autoedit/pending (uploads closed in the last 7 days,
+has videos, no edit yet; or a "גרסה חדשה" request = R2 autoedit-requests/<slug>.json with mood/length/seed, cleared on /ready;
+skips while a draft <2h old exists, gives up after 3 failed drafts) -> `autoedit.mjs --auto`. Manual workflow kept for tests.
 
 ## Print materials
 Every sign generated on the couple page carries LOCO's booking line: BRAND in public/couple.js
