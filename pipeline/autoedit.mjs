@@ -40,6 +40,7 @@ const opt = {
   stabilize: !!args.stabilize,
   preset: args.preset || "veryfast",
   seed: args.seed === true ? "" : String(args.seed || ""),
+  skipMoments: listArg(args["skip-moments"]), // summary of what's left when some moments got their own video
   musicPath: args["music-path"] && args["music-path"] !== true ? args["music-path"] : "",   // exact library track (keeps the music of an earlier version)
   exclude: listArg(args.exclude),            // video ids to leave out
   endSound: listArg(args["end-sound"]),      // video ids to put at the end with their own sound (greetings always are)
@@ -54,17 +55,25 @@ if (args.auto) {
   let failed = 0;
   for (const e of events) {
     log(`--- ${e.slug} (${e.videos} סרטונים) ---`);
-    const a = [fileURLToPath(import.meta.url), "--slug", e.slug, "--length", String(e.length || opt.length), "--seed", String(e.seed || ""),
-      "--preset", opt.preset, "--work", path.join(opt.work, e.slug)];
-    if (e.mood) a.push("--mood", e.mood);
-    if (e.musicPath) a.push("--music-path", e.musicPath);
-    if (e.exclude?.length) a.push("--exclude", e.exclude.join(","));
-    if (e.endSound?.length) a.push("--end-sound", e.endSound.join(","));
-    const code = await new Promise((res) => spawn(process.execPath, a, { stdio: "inherit" }).on("close", res));
-    if (code !== 0) { failed++; log(`${e.slug} נכשל`); }
+    // A "new version" request is one video; after the event the plan decides which videos to make
+    const jobs = e.requestedAt ? [{ moment: e.moment || "סיכום האירוע", skip: e.skipMoments || [] }] : planVideos((await api("GET", `/api/admin/events/${e.slug}/videos`)).videos);
+    for (const j of jobs) {
+      log(`>>> ${j.moment}${j.why ? ` (${j.why})` : ""}`);
+      const a = [fileURLToPath(import.meta.url), "--slug", e.slug, "--moment", j.moment, "--length", String(e.length || opt.length), "--seed", String(e.seed || ""),
+        "--preset", opt.preset, "--work", path.join(opt.work, e.slug)];
+      if (e.mood) a.push("--mood", e.mood);
+      if (e.musicPath) a.push("--music-path", e.musicPath);
+      if (e.exclude?.length) a.push("--exclude", e.exclude.join(","));
+      if (e.endSound?.length) a.push("--end-sound", e.endSound.join(","));
+      if (j.skip?.length) a.push("--skip-moments", j.skip.join(","));
+      const code = await new Promise((res) => spawn(process.execPath, a, { stdio: "inherit" }).on("close", res));
+      if (code !== 0) { failed++; log(`${e.slug} / ${j.moment} נכשל`); }
+    }
   }
   process.exit(failed ? 1 : 0);
 }
+const MOMENT_TAGS = ["צילומי חוץ", "חופה", "ריקודים", "סלואו"];
+const MODE = opt.moment === "ברכות" ? "greetings" : MOMENT_TAGS.includes(opt.moment) ? "moment" : "summary";
 if (!opt.slug && !opt.dir) die("צריך --slug <event> או --dir <folder>");
 if (opt.slug && !opt.token) die("חסר ADMIN_TOKEN (משתנה סביבה)");
 if (opt.dir) opt.upload = opt.upload && !!opt.slug && !!opt.token;
@@ -84,13 +93,17 @@ if (opt.dir) {
   log(`מוריד רשימת סרטונים: ${opt.slug}`);
   const data = await api("GET", `/api/admin/events/${opt.slug}/videos`);
   event = { ...event, ...data.event };
-  clips = data.videos.map((v) => ({ id: v.id, url: v.url, file: path.join(CLIPS, v.fileName), guest: v.guest?.name || "", kind: v.kind, createdAt: v.createdAt, size: v.size }));
+  clips = data.videos.map((v) => ({ id: v.id, url: v.url, file: path.join(CLIPS, v.fileName), guest: v.guest?.name || "", kind: v.kind, moment: v.moment || "", createdAt: v.createdAt, size: v.size }));
   await pool(clips, 4, async (c) => {
     if (fs.existsSync(c.file) && (!c.size || fs.statSync(c.file).size === c.size)) return;
     await download(c.url, c.file);
   });
 }
 if (!opt.greetings) clips = clips.filter((c) => c.kind !== "greeting");
+// Which clips this video is made of
+if (MODE === "moment") clips = clips.filter((c) => (c.moment === opt.moment && c.kind !== "greeting") || opt.endSound.includes(c.id));
+else if (MODE === "greetings") clips = clips.filter((c) => c.kind === "greeting" || opt.endSound.includes(c.id));
+else clips = clips.filter((c) => !opt.skipMoments.includes(c.moment) || opt.endSound.includes(c.id));
 if (opt.exclude.length) { const n = clips.length; clips = clips.filter((c) => !opt.exclude.includes(c.id)); log(`הוצאו ${n - clips.length} סרטונים לפי בקשה`); }
 if (!clips.length) die("אין סרטונים לאירוע");
 log(`${clips.length} סרטונים. בודק איכות...`);
@@ -109,30 +122,34 @@ for (const c of clips) c.t = Date.parse(c.creation || c.createdAt || 0) || 0;
 clips.sort((a, b) => a.t - b.t || a.file.localeCompare(b.file));
 normalizeScores(clips);
 
-// Greetings (and clips marked "end with sound") are heard: they close the video with their own audio, music low underneath.
-// Requested ones go last (in the order asked); max ~45s of greetings in a summary.
-let ending = clips.filter((c) => c.hasAudio && (c.kind === "greeting" || opt.endSound.includes(c.id)));
-ending.sort((a, b) => (opt.endSound.indexOf(a.id) + 1 || 0) - (opt.endSound.indexOf(b.id) + 1 || 0) || a.t - b.t);
+// Clips with their own sound: in a greetings video, every greeting (one after the other, soft music underneath);
+// in other videos only clips LOCO marked "end with sound" (greetings are left out of summaries and moment videos).
+let ending = clips.filter((c) => c.hasAudio && (MODE === "greetings" || opt.endSound.includes(c.id)));
+ending.sort((a, b) => MODE === "greetings" ? a.t - b.t : (opt.endSound.indexOf(a.id) - opt.endSound.indexOf(b.id)) || a.t - b.t);
 for (const c of ending) c.speech = await speechWindow(c);
 let endTotal = 0;
-ending = ending.filter((c) => { if (endTotal + c.speech.len > 45 && endTotal > 0) return false; endTotal += c.speech.len; return true; });
-const montage = clips.filter((c) => !ending.includes(c));
-if (ending.length) log(`${ending.length} ברכות עם סאונד בסוף (${endTotal.toFixed(1)} שניות)`);
-if (!montage.length) die("אין סרטונים למונטאז'");
+const endCap = MODE === "greetings" ? 900 : 45;
+ending = ending.filter((c) => { if (endTotal + c.speech.len > endCap && endTotal > 0) return false; endTotal += c.speech.len; return true; });
+const montage = MODE === "greetings" ? [] : clips.filter((c) => !ending.includes(c) && c.kind !== "greeting");
+if (ending.length) log(`${ending.length} סרטונים עם סאונד (${endTotal.toFixed(1)} שניות)`);
+if (MODE !== "greetings" && !montage.length) die("אין סרטונים למונטאז'");
+if (MODE === "greetings" && !ending.length) die("אין ברכות עם סאונד");
 
 /* ---------- 3. music ---------- */
+if (MODE === "greetings") opt.length = Math.max(60, endTotal);   // the song runs under all the greetings
 const track = await chooseMusic();
 log(`מוזיקה: ${track.title} (${track.file}, ${track.duration.toFixed(1)}s)`);
-const beats = detectBeats(await decodeMono(track.local, 11025), 11025);
-log(`קצב: ${(60 / beats.period).toFixed(0)} BPM`);
+const beats = MODE === "greetings" ? { period: 0.5, phase: 0 } : detectBeats(await decodeMono(track.local, 11025), 11025);
+if (MODE !== "greetings") log(`קצב: ${(60 / beats.period).toFixed(0)} BPM`);
 
 // Natural ending: when this cut is close to the target, the video is exactly the cut
 let videoLen = opt.length, natural = false;
-if (Math.abs(track.duration - opt.length) <= opt.length * 0.3 && track.duration <= 95) { videoLen = track.duration; natural = true; }
-videoLen = Math.min(videoLen, track.duration);
+if (MODE === "greetings") videoLen = 0;
+if (MODE !== "greetings" && Math.abs(track.duration - opt.length) <= opt.length * 0.3 && track.duration <= 95) { videoLen = track.duration; natural = true; }
+if (MODE !== "greetings") videoLen = Math.min(videoLen, track.duration);
 
 /* ---------- 4. plan the cuts ---------- */
-const plan = planCuts(montage, beats, videoLen);
+const plan = montage.length ? planCuts(montage, beats, videoLen) : [];
 log(`${plan.length} שוטים מתוך ${new Set(plan.map((p) => p.clip.id)).size} סרטונים, ${videoLen.toFixed(1)} שניות`);
 
 /* ---------- 5. render ---------- */
@@ -150,8 +167,15 @@ for (let i = 0; i < ending.length; i++) {
   list.push(`file '${out.replace(/'/g, "'\\''")}'`);
   const wav = path.join(SEGS, `e${i}.wav`);
   await run("ffmpeg", ["-y", "-v", "error", "-ss", c.speech.from.toFixed(3), "-t", (frames / FPS).toFixed(3), "-i", c.file, "-vn",
-    "-af", "highpass=f=80,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000", "-ac", "2", wav]);
-  endAudio.push({ wav, at: 0, sec: frames / FPS });
+    "-af", `highpass=f=80,loudnorm=I=-16:TP=-2:LRA=9,aresample=48000,apad,atrim=0:${(frames / FPS).toFixed(4)}`, "-ac", "2", wav]);
+  endAudio.push({ wav, sec: frames / FPS });
+}
+// All the spoken parts back to back, as one track
+let endWav = null;
+if (endAudio.length) {
+  endWav = path.join(SEGS, "ending.wav");
+  fs.writeFileSync(path.join(SEGS, "alist.txt"), endAudio.map((e) => `file '${e.wav.replace(/'/g, "'\\''")}'`).join("\n"));
+  await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", path.join(SEGS, "alist.txt"), "-c", "copy", endWav]);
 }
 fs.writeFileSync(path.join(SEGS, "list.txt"), list.join("\n"));
 const joined = path.join(opt.work, "joined.mp4");
@@ -160,16 +184,15 @@ await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", pa
 const outName = `${event.slug}-${slugify(opt.moment)}.mp4`;
 const final = path.join(OUT, outName);
 const montageLen = plan.reduce((t, p) => t + p.frames, 0) / FPS;
-let at = montageLen; for (const e of endAudio) { e.at = at; at += e.sec; }
-const totalLen = at;
+const totalLen = montageLen + endAudio.reduce((t, e) => t + e.sec, 0);
 const fadeOut = natural && !ending.length ? 0.6 : 1.8;
 // Music: full under the montage; under the greetings it drops to 15% (half-second ramp) and fades out at the end
-const duck = ending.length ? `,volume='1-0.85*min(max((t-${(montageLen - 0.3).toFixed(3)})/0.5\\,0)\\,1)':eval=frame` : "";
+const low = MODE === "greetings" ? 0.82 : 0.85;   // greetings video: the song stays soft the whole time
+const duck = ending.length ? `,volume='1-${low}*min(max((t-${(montageLen - 0.3).toFixed(3)})/0.5\\,0)\\,1)':eval=frame` : "";
 let mix = `[1:a]atrim=0:${totalLen.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.15${duck},afade=t=out:st=${(totalLen - fadeOut).toFixed(3)}:d=${fadeOut}[mus];`;
-endAudio.forEach((e, i) => { mix += `[${3 + i}:a]adelay=${Math.round(e.at * 1000)}:all=1[g${i}];`; });
-mix += ending.length ? `[mus]${endAudio.map((_, i) => `[g${i}]`).join("")}amix=inputs=${endAudio.length + 1}:normalize=0:duration=first,alimiter=limit=0.95[a]` : `[mus]anull[a]`;
+mix += endWav ? `[3:a]adelay=${Math.round(montageLen * 1000)}:all=1[g];[mus][g]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]` : `[mus]anull[a]`;
 await run("ffmpeg", ["-y", "-v", "error",
-  "-i", joined, "-stream_loop", "-1", "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO, ...endAudio.flatMap((e) => ["-i", e.wav]),
+  "-i", joined, "-stream_loop", "-1", "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO, ...(endWav ? ["-i", endWav] : []),
   "-filter_complex",
   // Logo: VISHARE only, lower corner, fades in at 1s, stays ~3s, fades out. Not repeated at the end.
   `[2:v]scale=380:-1,format=rgba,fade=t=in:st=1:d=0.5:alpha=1,fade=t=out:st=4:d=0.5:alpha=1[lg];` +
@@ -183,7 +206,7 @@ const report = {
   music: [{ track: track.title, file: track.file, cut: path.basename(track.file), bpm: Math.round(60 / beats.period) }],
   clips: [...plan.map((p) => ({ id: p.clip.id, guest: p.clip.guest, kind: p.clip.kind, file: path.basename(p.clip.file), from: Number(p.from.toFixed(2)), sec: Number((p.frames / FPS).toFixed(2)) })),
     ...ending.map((c) => ({ id: c.id, guest: c.guest, kind: c.kind, file: path.basename(c.file), from: Number(c.speech.from.toFixed(2)), sec: Number(c.speech.len.toFixed(2)), sound: true }))],
-  options: { seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
+  options: { mode: MODE, skipMoments: opt.skipMoments, seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
 };
 fs.writeFileSync(path.join(OUT, outName.replace(/\.mp4$/, ".json")), JSON.stringify(report, null, 2));
 log(`מוכן: ${final} (${(fs.statSync(final).size / 1e6).toFixed(1)}MB)`);
@@ -207,6 +230,22 @@ function parseArgs(a) {
     if (a[i + 1] !== undefined && !a[i + 1].startsWith("--")) o[k] = a[++i]; else o[k] = true;
   }
   return o;
+}
+// After the event: which videos to make (LOCO's rule)
+//  - a moment with 30+ clips gets its own reel; more than 10 greetings get a greetings video (their own sound, soft song)
+//  - otherwise (e.g. 20-40 clips in all) one general video for the whole event, without greetings
+//  - when some moments got reels, the rest (other moments + untagged) make a general video too, if there are 20+
+function planVideos(vids) {
+  const clipsOnly = vids.filter((v) => v.kind !== "greeting");
+  const greetings = vids.length - clipsOnly.length;
+  const by = {}; for (const v of clipsOnly) if (v.moment) by[v.moment] = (by[v.moment] || 0) + 1;
+  const reels = ["צילומי חוץ", "חופה", "ריקודים", "סלואו"].filter((m) => (by[m] || 0) >= 30);
+  const jobs = reels.map((m) => ({ moment: m, why: `${by[m]} סרטונים` }));
+  if (greetings > 10) jobs.push({ moment: "ברכות", why: `${greetings} ברכות` });
+  const rest = clipsOnly.filter((v) => !reels.includes(v.moment)).length;
+  if (!reels.length) jobs.unshift({ moment: "סיכום האירוע", why: `${clipsOnly.length} סרטונים, סרטון כללי` });
+  else if (rest >= 20) jobs.push({ moment: "סיכום האירוע", skip: reels, why: `${rest} סרטונים שלא נכנסו לרגעים` });
+  return jobs;
 }
 function listArg(v) { return v && v !== true ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : []; }
 function log(s) { console.log(`[autoedit] ${s}`); }

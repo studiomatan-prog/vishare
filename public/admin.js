@@ -285,8 +285,8 @@
     let vids;
     try { vids = (await api(`/api/admin/events/${slug}/videos`)).videos; } catch (err) { el.innerHTML = `<p class="empty">${esc(err.message)}</p>`; return; }
     const o = x.options || {}, excl = new Set(o.exclude || []), end = new Set(x.endSound || []), used = new Set(x.usedClips || []);
-    const state = (v) => excl.has(v.id) ? "out" : end.has(v.id) || v.kind === "greeting" ? "end" : "in";
-    el.innerHTML = `<p class="sub">ברכות תמיד נשמעות ונכנסות בסוף. לכל סרטון אפשר לבחור מה יקרה איתו בגרסה הבאה.</p>
+    const state = (v) => excl.has(v.id) ? "out" : end.has(v.id) ? "end" : v.kind === "greeting" ? (used.has(v.id) ? "end" : "out") : "in";
+    el.innerHTML = `<p class="sub">לכל סרטון בוחרים מה יקרה איתו בגרסה הבאה. "בסוף, עם סאונד" = נכנס בסוף הסרטון עם הקול המקורי שלו.</p>
       <div class="shot-list">${vids.map((v, i) => `
         <div class="shot">
           <video src="${esc(v.url)}#t=1" preload="metadata" controls playsinline></video>
@@ -305,6 +305,7 @@
         endSound: pick.filter((p) => p.v === "end").map((p) => p.id),
         musicPath: o.musicPath || (x.music[0] && x.music[0].file) || "",
         seed: o.seed !== undefined ? o.seed : "", length: o.length || 60, mood: o.mood || "",
+        moment: x.moment, skipMoments: o.skipMoments || [],
       };
       try { await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body }); toast("התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
       catch (err) { toast(err.message); }

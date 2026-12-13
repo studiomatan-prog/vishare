@@ -30,8 +30,10 @@ Upload: POST /api/admin/events/:slug/edits (draft + presigned PUT, report JSON n
 Runs by itself: `.github/workflows/autoedit-scheduled.yml` hourly (:17) -> GET /api/admin/autoedit/pending (uploads closed in the last 7 days,
 has videos, no edit yet; or a "גרסה חדשה" request = R2 autoedit-requests/<slug>.json with mood/length/seed, cleared on /ready;
 skips while a draft <2h old exists, gives up after 3 failed drafts) -> `autoedit.mjs --auto`. Manual workflow kept for tests.
-Greetings are heard (LOCO's rule): kind=greeting clips (and clips marked "end with sound") close the video with their own audio
-(silence trimmed, max 25s each, 45s total), music ducked to 15%. Admin "שינוי סרטונים" per edit: per clip במונטאז'/בסוף עם סאונד/להוציא
+Which videos after the event (LOCO's rule, planVideos in --auto): a moment (guest's optional tag) with 30+ clips -> its own reel;
+more than 10 greetings -> a greetings video (all greetings back to back with their own sound, soft song under, length = the greetings);
+no reel -> one general video for the whole event WITHOUT greetings; some reels -> the rest (other moments + untagged) get a general video if 20+.
+Clips marked "end with sound" in admin close a video with their own audio (silence trimmed, max 25s each, 45s total), music ducked to 15%. Admin "שינוי סרטונים" per edit: per clip במונטאז'/בסוף עם סאונד/להוציא
 -> edit-request {exclude, endSound, musicPath, seed} = same music + seed as that version, only the asked changes. Report options stored with the edit.
 
 ## Print materials
