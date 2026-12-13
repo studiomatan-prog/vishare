@@ -11,8 +11,10 @@ const MOMENTS = ["צילומי חוץ", "חופה", "ריקודים", "סלוא�
 export default {
   // Daily cron (wrangler.toml [triggers]): delete raw guest videos of events that were backed up
   // and whose keep period ended. Events, links and edited videos are never deleted.
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(purgeRaw(env));
+  // Hourly cron: if an event waits for its edit (uploads closed / "new version" pressed), start the editing job.
+  async scheduled(event, env, ctx) {
+    if (event.cron === "0 3 * * *") ctx.waitUntil(purgeRaw(env));
+    else ctx.waitUntil(autoeditPending(env).then((l) => (l.length ? startAutoedit(env) : false)).catch(() => {}));
   },
 
   async fetch(req, env) {
@@ -293,7 +295,7 @@ async function api(req, env, url) {
       return json({ ok: true });
     }
 
-    // Admin button "גרסה חדשה": the scheduled pipeline picks it up within the hour
+    // Admin button "גרסה חדשה": starts the editing job now (or the hourly check picks it up)
     if (m === "POST" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edit-request$/))) {
       const ev = await eventBySlug(env, r[1]);
       const b = await readJson(req).catch(() => ({}));
@@ -305,7 +307,9 @@ async function api(req, env, url) {
         skipMoments: Array.isArray(b.skipMoments) ? b.skipMoments.filter((x) => ["צילומי חוץ", "חופה", "ריקודים", "סלואו"].includes(x)) : [],
         moment: ["סיכום האירוע", "צילומי חוץ", "חופה", "ריקודים", "סלואו", "ברכות"].includes(b.moment) ? b.moment : "סיכום האירוע" };
       await env.VIDEOS.put(`autoedit-requests/${ev.slug}.json`, JSON.stringify(reqBody), { httpMetadata: { contentType: "application/json" } });
-      return json({ ok: true });
+      let started = false;
+      try { started = await startAutoedit(env); } catch {}
+      return json({ ok: true, started });
     }
     if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edit-request$/))) {
       const ev = await eventBySlug(env, r[1]);
@@ -317,40 +321,7 @@ async function api(req, env, url) {
     //  - events whose uploads closed in the last 7 days, with videos, and no finished edit yet (automatic, after the event)
     //  - events with a "new version" request from the admin page
     // An event whose last 3 tries failed (drafts that never got their file) is skipped until someone asks again.
-    if (m === "GET" && p === "/api/admin/autoedit/pending") {
-      const now = Date.now(), out = [];
-      const since = new Date(now - 7 * 864e5).toISOString(), until = new Date(now).toISOString();
-      const closed = await db(env, "GET", `events?upload_closes_at=lt.${until}&upload_closes_at=gt.${since}&raw_purged_at=is.null&select=id,slug`);
-      const reqs = []; let cursor;
-      do {
-        const l = await env.VIDEOS.list({ prefix: "autoedit-requests/", cursor, limit: 1000 });
-        reqs.push(...l.objects.map((o) => o.key)); cursor = l.truncated ? l.cursor : null;
-      } while (cursor);
-      const reqSlugs = reqs.map((k) => k.slice("autoedit-requests/".length).replace(/\.json$/, ""));
-      const slugs = [...new Set([...closed.map((e) => e.slug), ...reqSlugs])];
-      for (const slug of slugs) {
-        const [ev] = await db(env, "GET", `events?slug=eq.${encodeURIComponent(slug)}&select=id,slug,raw_purged_at`);
-        if (!ev || ev.raw_purged_at) continue;
-        const vids = await db(env, "GET", `videos?event_id=eq.${ev.id}&status=eq.uploaded&select=id`);
-        if (!vids.length) continue;
-        const eds = await db(env, "GET", `edits?event_id=eq.${ev.id}&select=status,created_at`);
-        const recentDraft = eds.some((e) => e.status === "draft" && now - Date.parse(e.created_at) < 2 * 3600e3); // still running
-        if (recentDraft) continue;
-        let options = null;
-        if (reqSlugs.includes(slug)) {
-          const o = await env.VIDEOS.get(`autoedit-requests/${slug}.json`);
-          options = o ? JSON.parse(await o.text()) : {};
-          const failed = eds.filter((e) => e.status === "draft" && Date.parse(e.created_at) > Date.parse(options.requestedAt || 0)).length;
-          if (failed >= 3) continue;
-        } else {
-          if (eds.some((e) => e.status !== "draft")) continue;            // already has an edit
-          if (eds.filter((e) => e.status === "draft").length >= 3) continue;
-          options = {};
-        }
-        out.push({ slug, videos: vids.length, ...options });
-      }
-      return json({ events: out });
-    }
+    if (m === "GET" && p === "/api/admin/autoedit/pending") return json({ events: await autoeditPending(env) });
     if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/edits$/))) {
       const ev = await eventBySlug(env, r[1]);
       const rows = await db(env, "GET", `edits?event_id=eq.${ev.id}&status=neq.draft&select=*&order=created_at.desc`);
@@ -537,6 +508,52 @@ async function guestFromAuth(req, env) {
   if (!g) throw new HttpError(401, "צריך להיכנס לאירוע מחדש");
   return g;
 }
+async function autoeditPending(env) {
+  const now = Date.now(), out = [];
+  const since = new Date(now - 7 * 864e5).toISOString(), until = new Date(now).toISOString();
+  const closed = await db(env, "GET", `events?upload_closes_at=lt.${until}&upload_closes_at=gt.${since}&raw_purged_at=is.null&select=id,slug`);
+  const reqs = []; let cursor;
+  do {
+    const l = await env.VIDEOS.list({ prefix: "autoedit-requests/", cursor, limit: 1000 });
+    reqs.push(...l.objects.map((o) => o.key)); cursor = l.truncated ? l.cursor : null;
+  } while (cursor);
+  const reqSlugs = reqs.map((k) => k.slice("autoedit-requests/".length).replace(/\.json$/, ""));
+  const slugs = [...new Set([...closed.map((e) => e.slug), ...reqSlugs])];
+  for (const slug of slugs) {
+    const [ev] = await db(env, "GET", `events?slug=eq.${encodeURIComponent(slug)}&select=id,slug,raw_purged_at`);
+    if (!ev || ev.raw_purged_at) continue;
+    const vids = await db(env, "GET", `videos?event_id=eq.${ev.id}&status=eq.uploaded&select=id`);
+    if (!vids.length) continue;
+    const eds = await db(env, "GET", `edits?event_id=eq.${ev.id}&select=status,created_at`);
+    const recentDraft = eds.some((e) => e.status === "draft" && now - Date.parse(e.created_at) < 2 * 3600e3); // still running
+    if (recentDraft) continue;
+    let options = null;
+    if (reqSlugs.includes(slug)) {
+      const o = await env.VIDEOS.get(`autoedit-requests/${slug}.json`);
+      options = o ? JSON.parse(await o.text()) : {};
+      const failed = eds.filter((e) => e.status === "draft" && Date.parse(e.created_at) > Date.parse(options.requestedAt || 0)).length;
+      if (failed >= 3) continue;
+    } else {
+      if (eds.some((e) => e.status !== "draft")) continue;            // already has an edit
+      if (eds.filter((e) => e.status === "draft").length >= 3) continue;
+      options = {};
+    }
+    out.push({ slug, videos: vids.length, ...options });
+  }
+    return out;
+}
+
+// Start the GitHub editing job now (secret GITHUB_TOKEN: fine-grained token, this repo, Actions read & write).
+// Without the token, nothing happens here and GitHub's own hourly schedule is the fallback.
+async function startAutoedit(env) {
+  if (!env.GITHUB_TOKEN) return false;
+  const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO || "studiomatan-prog/vishare"}/actions/workflows/autoedit-scheduled.yml/dispatches`, {
+    method: "POST", body: JSON.stringify({ ref: "main" }),
+    headers: { authorization: `Bearer ${String(env.GITHUB_TOKEN).trim()}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker", "content-type": "application/json" },
+  });
+  return res.status === 204;
+}
+
 async function editById(env, id) {
   const [e] = await db(env, "GET", `edits?id=eq.${id}&select=*`);
   if (!e) throw new HttpError(404, "הסרטון הערוך לא נמצא");

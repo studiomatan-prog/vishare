@@ -241,7 +241,7 @@
     let pending = null;
     try { pending = (await api(`/api/admin/events/${slug}/edit-request`)).request; } catch {}
     const howTo = `<div class="newver">
-        ${pending ? `<p class="sub" style="color:var(--orange);font-weight:700">⏳ ביקשתם גרסה חדשה (${fmtDT(pending.requestedAt)}). היא תופיע כאן בתוך כשעה.</p>`
+        ${pending ? `<p class="sub" style="color:var(--orange);font-weight:700">⏳ ביקשתם גרסה חדשה (${fmtDT(pending.requestedAt)}). היא תופיע כאן בקרוב.</p>`
           : `<p class="sub">הסרטון נוצר לבד בתוך כשעה אחרי שההעלאה נסגרת. רוצים גרסה אחרת? בחרו ולחצו.</p>`}
         <div class="acts">
           <select id="nv-mood"><option value="">מוזיקה: מרגשים</option><option>ריקודים</option><option>סלואו</option><option>ברכות</option></select>
@@ -261,7 +261,11 @@
             <button class="btn sm ghost" data-shots="${x.id}">שינוי סרטונים</button></div>
           <div class="shots" id="shots-${x.id}" hidden></div>
         </div></div>`).join("") : `<p class="empty">עוד אין סרטונים ערוכים.</p>`}${howTo}`;
-    $("nv-go").onclick = () => act(() => api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body: { mood: $("nv-mood").value, length: Number($("nv-len").value) } }), "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה");
+    $("nv-go").onclick = async () => {
+      try { const r = await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body: { mood: $("nv-mood").value, length: Number($("nv-len").value) } });
+        toast(r.started ? "העריכה התחילה. הגרסה החדשה תופיע כאן בעוד כ־10 דקות" : "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
+      catch (err) { toast(err.message); }
+    };
     const act = async (fn, msg) => { try { await fn(); toast(msg); loadEdits(slug); } catch (err) { toast(err.message); } };
     box.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = () => {
       const x = list.find((e) => e.id === b.dataset.approve);
@@ -307,7 +311,7 @@
         seed: o.seed !== undefined ? o.seed : "", length: o.length || 60, mood: o.mood || "",
         moment: x.moment, skipMoments: o.skipMoments || [],
       };
-      try { await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body }); toast("התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
+      try { const r = await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body }); toast(r.started ? "העריכה התחילה. הגרסה החדשה תופיע כאן בעוד כ־10 דקות" : "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
       catch (err) { toast(err.message); }
     };
   }

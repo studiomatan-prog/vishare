@@ -130,6 +130,15 @@ assert(r.data.events[0].mood === "ריקודים" && r.data.events[0].length ===
 r = await call("POST", "/api/admin/events/dana-david/edits", { moment: "סיכום האירוע" }, "admin");
 r2.set(`edits/dana-david/${r.data.id}.mp4`, 1);
 await call("POST", `/api/admin/edits/${r.data.id}/ready`, null, "admin");
+// "new version" starts the GitHub job right away when GITHUB_TOKEN is set
+const realFetch = globalThis.fetch; let gh = null;
+globalThis.fetch = async (u, o) => String(u).startsWith("https://api.github.com/") ? (gh = { u: String(u), o }, new Response(null, { status: 204 })) : realFetch(u, o);
+env.GITHUB_TOKEN = "ghp_test";
+r = await call("POST", "/api/admin/events/dana-david/edit-request", {}, "admin");
+assert(r.data.started === true && gh.u.endsWith("/actions/workflows/autoedit-scheduled.yml/dispatches") && gh.o.headers.authorization === "Bearer ghp_test", "edit request starts the GitHub job");
+gh = null; await worker.scheduled({ cron: "23 * * * *" }, env, { waitUntil: (p) => p }); await new Promise((r) => setTimeout(r, 50));
+assert(gh, "hourly cron starts the job when something waits");
+delete env.GITHUB_TOKEN; globalThis.fetch = realFetch;
 const vid0 = tables.videos.at(-1).id;
 await call("POST", "/api/admin/events/dana-david/edit-request", { exclude: [vid0, "bad"], endSound: [vid0], musicPath: "חתונה/מרגשים/Positive Epic.mp3", seed: "", length: 60 }, "admin");
 r = await call("GET", "/api/admin/autoedit/pending", null, "admin");
