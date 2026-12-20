@@ -405,6 +405,16 @@ async function api(req, env, url) {
         out.cors = pre.headers.get("access-control-allow-origin") ? "ok" : `missing (status ${pre.status})`;
         await env.VIDEOS.delete(key);
       } catch (e) { out.r2Put = out.r2Put || String(e.message).slice(0, 300); }
+      // Auto-edit start key (Cloudflare secret GITHUB_TOKEN)
+      if (!env.GITHUB_TOKEN) out.github = "חסר GITHUB_TOKEN בהגדרות ה־Worker ב־Cloudflare";
+      else {
+        try {
+          const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO || "studiomatan-prog/vishare"}/actions/workflows/autoedit-scheduled.yml`, {
+            headers: { authorization: `Bearer ${String(env.GITHUB_TOKEN).trim()}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker" } });
+          out.github = res.ok ? "ok" : res.status === 401 ? "המפתח לא תקין (401): צריך ליצור מפתח חדש"
+            : `למפתח אין גישה ל־vishare / Actions (${res.status})`;
+        } catch (e) { out.github = String(e.message).slice(0, 200); }
+      }
       return json(out);
     }
 
