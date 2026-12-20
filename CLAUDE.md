@@ -11,7 +11,7 @@ Owner: LOCO GROUP (Matan & Jenia). All user-facing text is Hebrew, RTL.
 - Guest auth: random token kept in localStorage, only its sha256 stored. Re-joining with the same phone creates a new guest (by design: phone alone must not grant access to someone's videos).
 
 ## Rules
-- Never commit secrets. Secrets: SUPABASE_SERVICE_KEY, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, ADMIN_TOKEN, GITHUB_TOKEN (Worker); GitHub repo secret ADMIN_TOKEN.
+- Never commit secrets. Secrets: SUPABASE_SERVICE_KEY, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, ADMIN_TOKEN, GITHUB_TOKEN (Worker, or R2 config/github-token); GitHub repo secret ADMIN_TOKEN.
 - Run `node test/smoke.mjs` after API changes.
 - Guests only ever see their own videos. Guests can always delete their own videos (file is removed from R2).
 
@@ -34,7 +34,8 @@ cut closest to target length (a cut within ±30% becomes the video length = natu
 Upload: POST /api/admin/events/:slug/edits (draft + presigned PUT, report JSON next to the mp4 in R2 with music+clips) -> /ready (waiting)
 -> admin card "סרטונים ערוכים": approve (couple sees it) / undo / delete. Per-moment reels (חופה, ריקודים...) not split yet.
 Runs by itself: the Worker's hourly cron (:23) and the admin "new version" buttons dispatch `.github/workflows/autoedit-scheduled.yml`
-(Worker secret GITHUB_TOKEN = fine-grained token, repo vishare, Actions read+write; GitHub's own :17 schedule is only a fallback, it proved unreliable) -> GET /api/admin/autoedit/pending (uploads closed in the last 7 days,
+(GitHub fine-grained token, repo vishare, Actions read+write: Worker secret GITHUB_TOKEN, or pasted in admin "בדיקת מערכת" ->
+POST /api/admin/settings/github-token -> R2 config/github-token, never returned; Cloudflare's dashboard failed to save the secret for LOCO; GitHub's own :17 schedule is only a fallback, it proved unreliable) -> GET /api/admin/autoedit/pending (uploads closed in the last 7 days,
 has videos, no edit yet; or a "גרסה חדשה" request = R2 autoedit-requests/<slug>.json with mood/length/seed, cleared on /ready;
 skips while a draft <2h old exists, gives up after 3 failed drafts) -> `autoedit.mjs --auto`. Manual workflow kept for tests.
 Which videos after the event (LOCO's rule, planVideos in --auto): a moment (guest's optional tag) with 30+ clips -> its own reel;

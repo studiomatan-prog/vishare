@@ -138,7 +138,15 @@ r = await call("POST", "/api/admin/events/dana-david/edit-request", {}, "admin")
 assert(r.data.started === true && gh.u.endsWith("/actions/workflows/autoedit-scheduled.yml/dispatches") && gh.o.headers.authorization === "Bearer ghp_test", "edit request starts the GitHub job");
 gh = null; await worker.scheduled({ cron: "23 * * * *" }, env, { waitUntil: (p) => p }); await new Promise((r) => setTimeout(r, 50));
 assert(gh, "hourly cron starts the job when something waits");
-delete env.GITHUB_TOKEN; globalThis.fetch = realFetch;
+delete env.GITHUB_TOKEN;
+// key pasted in the admin page (kept in R2) also works
+assert((await call("POST", "/api/admin/settings/github-token", { token: "nonsense" }, "admin")).status === 400, "bad key refused");
+globalThis.fetch = async (u, o) => String(u).startsWith("https://api.github.com/") ? (gh = { u: String(u), o }, new Response(o && o.method === "POST" ? null : "{}", { status: o && o.method === "POST" ? 204 : 200 })) : realFetch(u, o);
+assert((await call("POST", "/api/admin/settings/github-token", { token: "github_pat_" + "A".repeat(40) }, "admin")).status === 200, "key saved from admin");
+r = await call("POST", "/api/admin/events/dana-david/edit-request", {}, "admin");
+assert(r.data.started === true && gh.o.headers.authorization === "Bearer github_pat_" + "A".repeat(40), "stored key starts the job");
+r2body.delete("config/github-token"); r2.delete("config/github-token");
+globalThis.fetch = realFetch;
 const vid0 = tables.videos.at(-1).id;
 await call("POST", "/api/admin/events/dana-david/edit-request", { exclude: [vid0, "bad"], endSound: [vid0], musicPath: "חתונה/מרגשים/Positive Epic.mp3", seed: "", length: 60 }, "admin");
 r = await call("GET", "/api/admin/autoedit/pending", null, "admin");

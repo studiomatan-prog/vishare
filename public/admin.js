@@ -106,6 +106,16 @@
       const r = await api("/api/admin/selftest");
       const row = (n, v) => `<div style="display:flex;justify-content:space-between;gap:12px"><span>${n}</span><b style="color:${v === "ok" ? "var(--ok)" : "var(--pink)"};direction:ltr;overflow-wrap:anywhere">${v === "ok" ? "✓ תקין" : esc(v)}</b></div>`;
       box.innerHTML = "<h2>בדיקת מערכת</h2>" + row("בסיס נתונים (Supabase)", r.supabase) + row("טבלאות מעודכנות (מוזמנים, גיבוי)", r.schema) + row("העלאה ל־R2 (מפתחות)", r.r2Put) + row("הקובץ נשמר ב־R2", r.r2Head) + row("הרשאת דפדפן (CORS)", r.cors) + row("הפעלת עריכה אוטומטית (GitHub)", r.github);
+      if (r.github !== "ok") {
+        box.insertAdjacentHTML("beforeend", `<div style="display:grid;gap:8px;margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
+          <b>מפתח GitHub להפעלת העריכה</b><span class="sub">מדביקים את הקוד מ־GitHub (מתחיל ב־github_pat_). הוא נשמר בצורה מאובטחת ולא יוצג שוב.</span>
+          <input id="gh-tok" type="password" dir="ltr" autocomplete="off" placeholder="github_pat_..." style="padding:10px;border:1.5px solid var(--line);border-radius:10px;font:inherit">
+          <button class="btn sm" id="gh-save">שמירת מפתח</button></div>`);
+        $("gh-save").onclick = async () => {
+          try { await api("/api/admin/settings/github-token", { method: "POST", body: { token: $("gh-tok").value } }); toast("המפתח נשמר ועובד ✓"); $("selftest").onclick(); }
+          catch (err) { toast(err.message); }
+        };
+      }
     } catch (err) { box.innerHTML = `<p class="sub">${esc(err.message)}</p>`; }
   };
 
