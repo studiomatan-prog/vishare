@@ -406,11 +406,12 @@ async function api(req, env, url) {
         await env.VIDEOS.delete(key);
       } catch (e) { out.r2Put = out.r2Put || String(e.message).slice(0, 300); }
       // Auto-edit start key (Cloudflare secret GITHUB_TOKEN)
-      if (!env.GITHUB_TOKEN) out.github = "חסר GITHUB_TOKEN בהגדרות ה־Worker ב־Cloudflare";
+      const near = Object.keys(env).filter((k) => /git|token/i.test(k)).map((k) => JSON.stringify(k)).join(", ");
+      if (!githubToken(env)) out.github = `חסר GITHUB_TOKEN בהגדרות ה־Worker ב־Cloudflare (שמות שה־Worker רואה: ${near || "אין"})`;
       else {
         try {
           const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO || "studiomatan-prog/vishare"}/actions/workflows/autoedit-scheduled.yml`, {
-            headers: { authorization: `Bearer ${String(env.GITHUB_TOKEN).trim()}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker" } });
+            headers: { authorization: `Bearer ${githubToken(env)}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker" } });
           out.github = res.ok ? "ok" : res.status === 401 ? "המפתח לא תקין (401): צריך ליצור מפתח חדש"
             : `למפתח אין גישה ל־vishare / Actions (${res.status})`;
         } catch (e) { out.github = String(e.message).slice(0, 200); }
@@ -556,11 +557,17 @@ async function autoeditPending(env) {
 
 // Start the GitHub editing job now (secret GITHUB_TOKEN: fine-grained token, this repo, Actions read & write).
 // Without the token, nothing happens here and GitHub's own hourly schedule is the fallback.
+// The key as saved in Cloudflare (tolerates a stray space or lower case in the variable name)
+function githubToken(env) {
+  if (env.GITHUB_TOKEN) return String(env.GITHUB_TOKEN).trim();
+  const k = Object.keys(env).find((x) => x.replace(/\s+/g, "").toUpperCase() === "GITHUB_TOKEN");
+  return k ? String(env[k]).trim() : "";
+}
 async function startAutoedit(env) {
-  if (!env.GITHUB_TOKEN) return false;
+  if (!githubToken(env)) return false;
   const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO || "studiomatan-prog/vishare"}/actions/workflows/autoedit-scheduled.yml/dispatches`, {
     method: "POST", body: JSON.stringify({ ref: "main" }),
-    headers: { authorization: `Bearer ${String(env.GITHUB_TOKEN).trim()}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker", "content-type": "application/json" },
+    headers: { authorization: `Bearer ${githubToken(env)}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker", "content-type": "application/json" },
   });
   return res.status === 204;
 }
