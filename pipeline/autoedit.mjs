@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOGO = path.join(HERE, "..", "assets", "vishare-logo.png");
+const TITLE_PY = path.join(HERE, "title.py");
+const CINE = () => opt.transitions === "cinematic";
 const W = 1080, H = 1920, FPS = 30;
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|3gp|mkv|avi)$/i;
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
@@ -38,7 +40,8 @@ const opt = {
   length: Number(args.length || 60),         // target seconds
   greetings: args.greetings !== "no",
   stabilize: !!args.stabilize,
-  transitions: ["dynamic", "soft", "none"].includes(args.transitions) ? args.transitions : "dynamic",
+  transitions: ["cinematic", "dynamic", "soft", "none"].includes(args.transitions) ? args.transitions : "cinematic",
+  title: args.title && args.title !== true ? String(args.title) : "",   // override the opening title (default: couple names + date)
   preset: args.preset || "veryfast",
   seed: args.seed === true ? "" : String(args.seed || ""),
   skipMoments: listArg(args["skip-moments"]), // summary of what's left when some moments got their own video
@@ -160,13 +163,18 @@ const list = [];
 // the outgoing shot runs a little longer underneath it. Hard cuts get a short zoom "punch" instead.
 const shots = [...plan.map((p) => ({ ...p, end: false })), ...ending.map((c) => ({ clip: c, from: c.speech.from, frames: Math.round(c.speech.len * FPS), end: true }))];
 const trans = shots.map((sh, k) => (k === 0 ? null : transitionFor(k, shots[k - 1], sh)));
-const anyTrans = trans.some(Boolean);
+for (let k = 0; k < trans.length; k++) if (trans[k] && !trans[k].type) { trans[k] = { hard: true, leak: trans[k].leak }; }
+const isSoft = (t) => t && !t.hard;
+const anyTrans = trans.some(isSoft) || trans.some(Boolean);
 // frames the outgoing shot runs under the next one (a hard cut inside the xfade chain needs 2 frames to blend)
-const tFrames = (t) => (t ? Math.round(t.d * FPS) + 1 : anyTrans ? 2 : 0);
+const tFrames = (t) => (isSoft(t) ? Math.round(t.d * FPS) + 1 : anyTrans ? 2 : 0);
+// Black & white now and then (cinematic), never twice in a row, never the first shot
+const bw = plan.map((_, i) => CINE() && i > 0 && hash(`${event.slug}|${opt.seed}|bw${i}`) % 7 === 0);
+for (let i = 1; i < bw.length; i++) if (bw[i] && bw[i - 1]) bw[i] = false;
 const segFiles = [];
 for (let i = 0; i < plan.length; i++) {
   const s = plan[i], out = path.join(SEGS, `s${String(i).padStart(3, "0")}.mp4`);
-  await renderSegment(s, out, { extra: tFrames(trans[i + 1]), punch: opt.transitions === "dynamic" && i > 0 && !trans[i] });
+  await renderSegment(s, out, { extra: tFrames(trans[i + 1]), punch: opt.transitions === "dynamic" && i > 0 && !trans[i], push: CINE(), bw: bw[i] });
   list.push(`file '${out.replace(/'/g, "'\\''")}'`); segFiles.push(out);
 }
 // Ending: each greeting as one shot, video + its own audio
@@ -197,7 +205,7 @@ if (!anyTrans) {
   let graph = "", prev = "[0:v]", t = 0;
   for (let k = 1; k < shots.length; k++) {
     t += shots[k - 1].frames / FPS;
-    const tr = trans[k] || { type: "fade", d: 1 / FPS };   // hard cut
+    const tr = isSoft(trans[k]) ? trans[k] : { type: "fade", d: 1 / FPS };   // hard cut
     const outL = k === shots.length - 1 ? "[v]" : `[x${k}]`;
     graph += `${prev}[${k}:v]xfade=transition=${tr.type}:duration=${tr.d.toFixed(4)}:offset=${t.toFixed(4)}${outL};`;
     prev = outL;
@@ -217,12 +225,40 @@ const low = MODE === "greetings" ? 0.82 : 0.85;   // greetings video: the song s
 const duck = ending.length ? `,volume='1-${low}*min(max((t-${(montageLen - 0.3).toFixed(3)})/0.5\\,0)\\,1)':eval=frame` : "";
 let mix = `[1:a]atrim=0:${totalLen.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.15${duck},afade=t=out:st=${(totalLen - fadeOut).toFixed(3)}:d=${fadeOut}[mus];`;
 mix += endWav ? `[3:a]adelay=${Math.round(montageLen * 1000)}:all=1[g];[mus][g]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]` : `[mus]anull[a]`;
+// Cinematic extras: light leaks at the chosen cuts, an opening title, fade in from black and out to black
+const extraIn = [], vfx = [];
+let vin = "[0:v]";
+if (CINE()) {
+  const cutT = []; let tt = 0;
+  for (let k = 0; k < shots.length; k++) { cutT.push(tt); tt += shots[k].frames / FPS; }
+  const leaks = trans.map((t, k) => (t && t.leak ? { t: cutT[k] + (isSoft(t) ? t.d / 2 : 0), kind: t.leak, h: hash(`${event.slug}|${opt.seed}|l${k}`) } : null)).filter(Boolean);
+  if (leaks.length) {
+    extraIn.push("-f", "lavfi", "-i", leakSource(leaks, totalLen));
+    const li = 3 + (endWav ? 1 : 0) + (extraIn.filter((x) => x === "-i").length - 1);
+    vfx.push(`${vin}format=gbrp[base];[${li}:v]scale=${W}:${H}:flags=bicubic,format=gbrp[lk];[base][lk]blend=all_mode=screen,format=yuv420p[vl]`);
+    vin = "[vl]";
+  }
+  const titleText = opt.title || event.coupleNames || "";
+  if (titleText) {
+    const png = path.join(opt.work, "title.png");
+    try {
+      await run("python3", [TITLE_PY, png, titleText, opt.title ? "" : fmtDate(event.eventDate)]);
+      extraIn.push("-loop", "1", "-t", "5", "-i", png);
+      const ti = 3 + (endWav ? 1 : 0) + (extraIn.filter((x) => x === "-i").length - 1);
+      vfx.push(`[${ti}:v]format=rgba,fade=t=in:st=0.9:d=0.7:alpha=1,fade=t=out:st=4.1:d=0.6:alpha=1[tt];${vin}[tt]overlay=0:0:eof_action=pass[vt]`);
+      vin = "[vt]";
+    } catch (e) { log(`בלי כותרת (${String(e.message).slice(0, 120)})`); }
+  }
+  vfx.push(`${vin}fade=t=in:st=0:d=0.6,fade=t=out:st=${(totalLen - 1).toFixed(3)}:d=1[vf]`);
+  vin = "[vf]";
+}
 await run("ffmpeg", ["-y", "-v", "error",
-  "-i", joined, "-stream_loop", "-1", "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO, ...(endWav ? ["-i", endWav] : []),
+  "-i", joined, "-stream_loop", "-1", "-i", track.local, "-loop", "1", "-t", "5", "-i", LOGO, ...(endWav ? ["-i", endWav] : []), ...extraIn,
   "-filter_complex",
+  (vfx.length ? vfx.join(";") + ";" : "") +
   // Logo: VISHARE only, lower corner, fades in at 1s, stays ~3s, fades out. Not repeated at the end.
   `[2:v]scale=380:-1,format=rgba,fade=t=in:st=1:d=0.5:alpha=1,fade=t=out:st=4:d=0.5:alpha=1[lg];` +
-  `[0:v][lg]overlay=x=64:y=H-h-300:eof_action=pass,format=yuv420p[v];` + mix,
+  `${vin}[lg]overlay=x=64:y=H-h-300:eof_action=pass,format=yuv420p[v];` + mix,
   "-map", "[v]", "-map", "[a]", "-t", totalLen.toFixed(3),
   "-c:v", "libx264", "-preset", opt.preset, "-crf", "20", "-r", String(FPS), "-pix_fmt", "yuv420p",
   "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final]);
@@ -232,7 +268,7 @@ const report = {
   music: [{ track: track.title, file: track.file, cut: path.basename(track.file), bpm: Math.round(60 / beats.period) }],
   clips: [...plan.map((p) => ({ id: p.clip.id, guest: p.clip.guest, kind: p.clip.kind, file: path.basename(p.clip.file), from: Number(p.from.toFixed(2)), sec: Number((p.frames / FPS).toFixed(2)) })),
     ...ending.map((c) => ({ id: c.id, guest: c.guest, kind: c.kind, file: path.basename(c.file), from: Number(c.speech.from.toFixed(2)), sec: Number(c.speech.len.toFixed(2)), sound: true }))],
-  options: { transitions: opt.transitions, mode: MODE, skipMoments: opt.skipMoments, seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
+  options: { transitions: opt.transitions, title: opt.title, mode: MODE, skipMoments: opt.skipMoments, seed: opt.seed, musicPath: opt.dir ? "" : track.file, length: opt.length, mood: opt.mood, exclude: opt.exclude, endSound: opt.endSound },
 };
 fs.writeFileSync(path.join(OUT, outName.replace(/\.mp4$/, ".json")), JSON.stringify(report, null, 2));
 log(`מוכן: ${final} (${(fs.statSync(final).size / 1e6).toFixed(1)}MB)`);
@@ -273,6 +309,28 @@ function planVideos(vids) {
   else if (rest >= 20) jobs.push({ moment: "סיכום האירוע", skip: reels, why: `${rest} סרטונים שלא נכנסו לרגעים` });
   return jobs;
 }
+function fmtDate(d) { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; }
+
+// Light leaks drawn by ffmpeg at low resolution (they are soft anyway), screen-blended over the video.
+// Each leak: a warm (orange) or white glow that sweeps across the frame for ~0.9s around a cut.
+function leakSource(leaks, len) {
+  const w = 180, h = 320, terms = { r: [], g: [], b: [] };
+  for (const L of leaks) {
+    // the glow enters from one side of the frame (like real film burn) and slides along that edge
+    const d = 0.9, t0 = Math.max(0, L.t - 0.4), side = L.h % 2 ? "0.02" : "0.98", down = (L.h >> 3) % 2;
+    const p = `((T-${t0.toFixed(3)})/${d})`;
+    const env = `pow(sin(PI*${p}),2)`;
+    const cy = down ? `(-0.1+0.9*${p})` : `(1.1-0.9*${p})`;
+    const blob = `exp(-(pow((X/W-${side})/0.38,2)+pow((Y/H-${cy})/0.45,2)))`;
+    const lum = `(${env}*(0.9*${blob}+0.16))`;
+    const [cr, cg, cb] = L.kind === "white" ? [1, 0.97, 0.9] : [1, 0.58, 0.22];
+    const wrap = (k) => `if(between(T,${t0.toFixed(3)},${(t0 + d).toFixed(3)}),${(255 * k).toFixed(0)}*${lum},0)`;
+    terms.r.push(wrap(cr)); terms.g.push(wrap(cg)); terms.b.push(wrap(cb));
+  }
+  const ex = (a) => `min(255,${a.join("+")})`.replace(/,/g, "\\,");
+  return `color=black:s=${w}x${h}:r=${FPS}:d=${len.toFixed(3)},format=gbrp,geq=r='${ex(terms.r)}':g='${ex(terms.g)}':b='${ex(terms.b)}',gblur=sigma=6`;
+}
+
 function listArg(v) { return v && v !== true ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : []; }
 function log(s) { console.log(`[autoedit] ${s}`); }
 function die(s) { console.error(`[autoedit] שגיאה: ${s}`); process.exit(1); }
@@ -381,8 +439,12 @@ function avg(a) { return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
 
 // Cut points on the beat; one shot per clip, chronological; weakest clips dropped when there are too many
 function planCuts(cs, bt, len) {
-  const perClip = len / cs.length;
-  let beatsPer = Math.max(2, Math.round(Math.min(3.5, Math.max(1.6, perClip)) / bt.period));
+  // shot length: the time per clip, but never longer than most clips can give
+  const durs = cs.map((c) => c.duration).sort((x, y) => x - y);
+  const clipCap = Math.max(1.2, durs[Math.floor(durs.length / 2)] - 0.5);
+  const minShot = opt.transitions === "cinematic" ? 2.1 : 1.6;           // cinematic: calmer, longer shots
+  const target = Math.min(clipCap, Math.min(3.5, Math.max(minShot, len / cs.length)));
+  let beatsPer = Math.max(2, Math.round(target / bt.period));
   if (beatsPer % 2 && beatsPer > 2) beatsPer -= 1;                       // even beats feel on the phrase
   const cuts = [0];
   for (let k = 0; ; k++) {
@@ -426,6 +488,16 @@ function planCuts(cs, bt, len) {
 function transitionFor(k, prev, cur) {
   if (opt.transitions === "none") return null;
   if (cur.end) return { type: "dissolve", d: 0.4 };
+  if (opt.transitions === "cinematic") {
+    // like LOCO's CapCut reels: light leaks, white flash, soft dissolves, now and then a dip to black; the rest clean cuts
+    const h = hash(`${event.slug}|${opt.seed}|c${k}`);
+    if (k % 2 === 1) return h % 3 === 0 ? { type: null, leak: "warm" } : null;     // a clean cut, sometimes with a leak flash over it
+    const r = h % 20;
+    if (r < 9) return { type: "dissolve", d: 0.5, leak: h % 2 ? "warm" : "white" };
+    if (r < 14) return { type: "fadewhite", d: 0.45, leak: "white" };
+    if (r < 18) return { type: "dissolve", d: 0.45 };
+    return { type: "fadeblack", d: 0.6 };
+  }
   if (opt.transitions === "soft") return { type: "dissolve", d: 0.35 };
   const h = hash(`${event.slug}|${opt.seed}|${k}`);
   if (k % 2 === 1 && h % 5 !== 0) return null;                    // mostly hard cuts with a punch, transitions in between
@@ -435,16 +507,21 @@ function transitionFor(k, prev, cur) {
   return { type, d };
 }
 
-async function renderSegment(s, out, { extra = 0, punch = false } = {}) {
+async function renderSegment(s, out, { extra = 0, punch = false, push = false, bw = false } = {}) {
   const c = s.clip;
   const total = s.frames + extra;
   // Punch-in: starts 7% zoomed in and settles back in 0.35s (on the beat)
-  const zoom = punch ? `,scale=w='${W}*(1+0.07*max(0\\,1-t/0.35))':h=-2:eval=frame,crop=${W}:${H}` : "";
+  let zoom = punch ? `,scale=w='${W}*(1+0.07*max(0\\,1-t/0.35))':h=-2:eval=frame,crop=${W}:${H}` : "";
+  // Cinematic: a slow push-in through the whole shot (0 -> 5%)
+  if (push) zoom = `,scale=w='${W}*(1.005+0.05*t/${(total / FPS).toFixed(3)})':h=-2:eval=frame,crop=${W}:${H}`;
   const pre = [];
   if (c.hdr) pre.push("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p");
   if (opt.stabilize) pre.push("deshake");
   pre.push(`fps=${FPS}`);
-  const grade = "eq=contrast=1.04:saturation=1.08";
+  // cinematic: warm, soft film look (lifted blacks, gentle highlights); some shots black & white
+  const grade = bw ? "hue=s=0,eq=contrast=1.12:brightness=0.01,curves=all='0/0.05 0.5/0.5 1/0.96'"
+    : CINE() ? "eq=contrast=1.03:saturation=1.02,colorbalance=rs=0.035:gs=0.01:bs=-0.04:rm=0.03:gm=0.005:bm=-0.035:rh=0.02:bh=-0.02,curves=all='0/0.045 0.5/0.52 1/0.965'"
+    : "eq=contrast=1.04:saturation=1.08";
   const vf = c.portrait
     ? `[0:v]${pre.join(",")},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,${grade}${zoom}[v]`
     : `[0:v]${pre.join(",")},split[a][b];` +

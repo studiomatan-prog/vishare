@@ -23,7 +23,11 @@ Supabase note: tables needed explicit `grant ... to service_role` (project creat
 `pipeline/autoedit.mjs` (Node + ffmpeg, no deps) runs from GitHub Actions (`.github/workflows/autoedit.yml`, Run workflow with the event slug;
 repo secret ADMIN_TOKEN, optional repo variable VISHARE_URL). One summary video per run: clips scored every 0.25s (blurdetect, scene jumps,
 brightness), best window per clip, chronological, cuts on the music beat, 1080x1920 (landscape = blurred fill, iPhone HDR tone-mapped),
-logo 1s..4s lower-left, loudnorm -14. Transitions (--transitions dynamic|soft|none, admin "גרסה חדשה" select): dynamic = hard cuts with a 7% zoom punch on the beat
+logo 1s..4s lower-left, loudnorm -14. Style (--transitions cinematic|dynamic|soft|none, admin "גרסה חדשה" select; default cinematic, modelled on LOCO's CapCut reels):
+cinematic = shots >= 2.1s, slow 5% push-in per shot, warm film grade (lifted blacks), ~1 in 7 shots B&W, on every second cut dissolve+light leak /
+fadewhite+white leak / dissolve / rare fadeblack, some clean cuts get a leak flash; leaks = geq glow from a frame edge at 180x320, screen-blended;
+opening title couple names + date (pipeline/title.py, Pillow basic layout with reversed Hebrew, assets/fonts/FrankRuhlLibre.ttf OFL) 0.9s..4.7s;
+fade in from black / out to black. dynamic = hard cuts with a 7% zoom punch on the beat
 and an xfade (smoothleft/fadewhite/zoomin/circleopen/hblur...) on about every second cut, starting at the beat cut (outgoing shot rendered longer);
 soft = dissolve on every cut; into greetings always dissolve. All shots go through one xfade chain (hard cut = 1-frame fade). Music from R2 music/<event type>/<mood> (summary default מרגשים), Envato cuts grouped by name,
 cut closest to target length (a cut within ±30% becomes the video length = natural ending). Local test: `--dir clips --music-dir dir --no-upload`.

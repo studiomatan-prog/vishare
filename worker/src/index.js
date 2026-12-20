@@ -304,7 +304,7 @@ async function api(req, env, url) {
         seed: b.seed !== undefined && b.seed !== null ? String(b.seed).slice(0, 40) : String(Date.now()),
         musicPath: b.musicPath ? (musicPath(String(b.musicPath)) || "") : "",
         exclude: ids(b.exclude), endSound: ids(b.endSound), requestedAt: new Date().toISOString(),
-        transitions: ["dynamic", "soft", "none"].includes(b.transitions) ? b.transitions : "dynamic",
+        transitions: ["cinematic", "dynamic", "soft", "none"].includes(b.transitions) ? b.transitions : "cinematic",
         skipMoments: Array.isArray(b.skipMoments) ? b.skipMoments.filter((x) => ["צילומי חוץ", "חופה", "ריקודים", "סלואו"].includes(x)) : [],
         moment: ["סיכום האירוע", "צילומי חוץ", "חופה", "ריקודים", "סלואו", "ברכות"].includes(b.moment) ? b.moment : "סיכום האירוע" };
       await env.VIDEOS.put(`autoedit-requests/${ev.slug}.json`, JSON.stringify(reqBody), { httpMetadata: { contentType: "application/json" } });

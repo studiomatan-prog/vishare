@@ -245,7 +245,7 @@
           : `<p class="sub">הסרטון נוצר לבד בתוך כשעה אחרי שההעלאה נסגרת. רוצים גרסה אחרת? בחרו ולחצו.</p>`}
         <div class="acts">
           <select id="nv-mood"><option value="">מוזיקה: מרגשים</option><option>ריקודים</option><option>סלואו</option><option>ברכות</option></select>
-          <select id="nv-tr"><option value="dynamic">מעברים: דינמיים</option><option value="soft">מעברים: עדינים</option><option value="none">בלי מעברים</option></select>
+          <select id="nv-tr"><option value="cinematic">סגנון: קולנועי</option><option value="dynamic">מעברים: דינמיים</option><option value="soft">מעברים: עדינים</option><option value="none">בלי מעברים</option></select>
           <select id="nv-len"><option value="45">45 שניות</option><option value="60" selected>דקה</option><option value="90">דקה וחצי</option></select>
           <button class="btn sm" id="nv-go">${pending ? "עדכון הבקשה" : "גרסה חדשה"}</button>
         </div></div>`;
@@ -310,7 +310,7 @@
         endSound: pick.filter((p) => p.v === "end").map((p) => p.id),
         musicPath: o.musicPath || (x.music[0] && x.music[0].file) || "",
         seed: o.seed !== undefined ? o.seed : "", length: o.length || 60, mood: o.mood || "",
-        moment: x.moment, skipMoments: o.skipMoments || [], transitions: o.transitions || "dynamic",
+        moment: x.moment, skipMoments: o.skipMoments || [], transitions: o.transitions || "cinematic",
       };
       try { const r = await api(`/api/admin/events/${slug}/edit-request`, { method: "POST", body }); toast(r.started ? "העריכה התחילה. הגרסה החדשה תופיע כאן בעוד כ־10 דקות" : "התקבל. הגרסה החדשה תופיע כאן בתוך כשעה"); loadEdits(slug); }
       catch (err) { toast(err.message); }

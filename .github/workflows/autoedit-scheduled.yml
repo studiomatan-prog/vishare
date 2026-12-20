@@ -32,7 +32,7 @@ jobs:
           node-version: "22"
       - if: steps.check.outputs.n != '0'
         name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil
       - if: steps.check.outputs.n != '0'
         name: Edit
         run: node pipeline/autoedit.mjs --auto --preset medium
