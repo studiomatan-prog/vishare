@@ -60,6 +60,10 @@ td.num{font-family:var(--wordmark);font-variant-numeric:tabular-nums}
 .empty{text-align:center;color:var(--muted);padding:30px}
 .edit{display:grid;grid-template-columns:160px 1fr;gap:14px;align-items:start;padding-block:10px;border-top:1px solid var(--line)}
 .edit:first-of-type{border-top:0}
+.funnel{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.fn{display:grid;gap:2px;background:var(--bg);border-radius:12px;padding:10px;text-align:center}
+.fn b{font-size:26px;line-height:1.1}.fn span{font-size:13px;color:var(--muted)}.fn small{font-size:12px;color:var(--ok);font-weight:700}
+@media (max-width:520px){.funnel{grid-template-columns:repeat(2,1fr)}}
 .shots{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:10px}
 .shot-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;max-height:560px;overflow:auto}
 .shot{display:grid;gap:6px;font-size:14px;min-width:0}
@@ -162,6 +166,6 @@ td.num{font-family:var(--wordmark);font-variant-numeric:tabular-nums}
 <div class="toast" id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="/admin.js?v=202612201510"></script>
+<script src="/admin.js?v=202612250030"></script>
 </body>
 </html>

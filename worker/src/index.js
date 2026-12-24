@@ -47,7 +47,15 @@ async function api(req, env, url) {
   // Public event info for the guest page
   if (m === "GET" && (r = p.match(/^\/api\/events\/([a-z0-9-]+)$/))) {
     const ev = await eventBySlug(env, r[1]);
+    await markVisitor(env, ev.slug, "visits", url.searchParams.get("v"));
     return json(publicEvent(ev));
+  }
+  // Funnel: the guest started filling the name/phone form (anonymous browser id, no personal data)
+  if (m === "POST" && (r = p.match(/^\/api\/events\/([a-z0-9-]+)\/visit$/))) {
+    const ev = await eventBySlug(env, r[1]);
+    const b = await readJson(req).catch(() => ({}));
+    if (b.step === "typing") await markVisitor(env, ev.slug, "typing", b.v);
+    return json({ ok: true });
   }
 
   // Guest joins: name + phone -> private token stored on the guest's phone
@@ -268,6 +276,17 @@ async function api(req, env, url) {
       const coupleToken = randomToken();
       await db(env, "PATCH", `events?id=eq.${ev.id}`, { body: { couple_token_hash: await sha256(coupleToken) } });
       return json({ coupleLink: `${url.origin}/couple#${coupleToken}` });
+    }
+
+    // Link funnel: opened the link -> started the form -> registered -> filmed
+    if (m === "GET" && (r = p.match(/^\/api\/admin\/events\/([a-z0-9-]+)\/stats$/))) {
+      const ev = await eventBySlug(env, r[1]);
+      const [visitors, typing, guests, vids] = await Promise.all([
+        countPrefix(env, `stats/${ev.slug}/visits/`), countPrefix(env, `stats/${ev.slug}/typing/`),
+        db(env, "GET", `guests?event_id=eq.${ev.id}&select=id`),
+        db(env, "GET", `videos?event_id=eq.${ev.id}&status=in.(uploaded,purged)&select=guest_id`),
+      ]);
+      return json({ visitors, typing, joined: guests.length, filmed: new Set(vids.map((v) => v.guest_id)).size });
     }
 
     // ---- Edited videos (auto-edit pipeline -> LOCO approval -> couple page) ----
@@ -582,6 +601,18 @@ async function startAutoedit(env) {
     headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "vishare-worker", "content-type": "application/json" },
   });
   return res.status === 204;
+}
+
+// One empty R2 object per browser and step (idempotent, no race): stats/<slug>/<step>/<browser id>
+async function markVisitor(env, slug, step, v) {
+  if (!v || !/^[a-z0-9]{8,40}$/.test(v)) return;
+  const key = `stats/${slug}/${step}/${v}`;
+  try { if (!(await env.VIDEOS.head(key))) await env.VIDEOS.put(key, "", { customMetadata: { at: new Date().toISOString() } }); } catch {}
+}
+async function countPrefix(env, prefix) {
+  let n = 0, cursor;
+  do { const l = await env.VIDEOS.list({ prefix, cursor, limit: 1000 }); n += l.objects.length; cursor = l.truncated ? l.cursor : null; } while (cursor);
+  return n;
 }
 
 async function editById(env, id) {

@@ -60,12 +60,20 @@
           if (me.event.slug === slug) { st.guest = me.guest; st.ev = me.event; return enter(); }
         } catch {}
       }
-      st.ev = await api(`/api/events/${slug}`);
+      st.ev = await api(`/api/events/${slug}?v=${visitor()}`);
       fillEvent();
       show(st.ev.open ? "welcome" : "closed", false);
     } catch (e) {
       fail(e.status === 404 ? "האירוע לא נמצא" : "משהו לא עבד", e.status === 404 ? "בדקו את הלינק שקיבלתם מהזוג" : "בדקו את החיבור לאינטרנט ורעננו את הדף");
     }
+  }
+  // Anonymous id of this browser (no name, no phone): counts link visits once per phone
+  function visitor() {
+    try {
+      let v = localStorage.getItem("vishare:v");
+      if (!v) { v = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join(""); localStorage.setItem("vishare:v", v); }
+      return v;
+    } catch { return ""; }
   }
   function enter() {
     fillEvent();
@@ -79,7 +87,10 @@
   /* ---------- join ---------- */
   const phoneOk = (p) => /^0\d{8,9}$/.test(p.replace(/\D/g, "").replace(/^972/, "0"));
   const check = () => ($("go").disabled = !($("g-name").value.trim() && phoneOk($("g-phone").value)));
-  $("g-name").oninput = check; $("g-phone").oninput = check;
+  // counts (anonymously) that this browser started the form, to see where guests hesitate
+  let typed = false;
+  const typing = () => { check(); if (typed) return; typed = true; api(`/api/events/${slug}/visit`, { method: "POST", body: { step: "typing", v: visitor() } }).catch(() => {}); };
+  $("g-name").oninput = typing; $("g-phone").oninput = typing;
   $("join").onsubmit = async (e) => {
     e.preventDefault();
     $("go").disabled = true; $("go").textContent = "נכנסים…";

@@ -185,6 +185,7 @@
              ? `<p style="color:var(--ok);font-weight:700">✓ סימנתם שגיביתם (${fmtDT(e.raw_backed_up_at)})</p><div class="acts"><button class="btn sm ghost" id="unbackup">ביטול הסימון</button></div>`
              : `<p class="sub">כל עוד לא סימנתם שגיביתם, שום דבר לא יימחק. הורידו את כל הסרטונים, שמרו אותם, ואז סמנו.</p><div class="acts"><button class="btn sm" id="backup">גיביתי את החומרים</button></div>`}`}
       </div>
+      <div class="card" id="funnel-card"><h2>כניסות לקישור</h2><p class="sub">טוען...</p></div>
       <div class="card" id="edits-card"><h2>סרטונים ערוכים</h2><p class="sub">טוען...</p></div>
       <div class="card"><div class="head"><h2>סרטונים</h2>${vids.length ? `<div class="acts"><button class="btn sm" id="dl-all">הורדת הכול</button><button class="btn sm ghost" id="copy-all">העתקת כל הקישורים</button></div>` : ""}</div>
         ${vids.length ? Object.entries(byGuest).map(([k, list]) => { const [n, ph] = k.split("|"); return `<div class="guest"><h3>${esc(n)} <span>${esc(ph)}</span></h3><div class="vids">${list.map((v) => `
@@ -234,7 +235,7 @@
       if (!confirm("למחוק את הסרטון? אי אפשר לשחזר.")) return;
       try { await api(`/api/admin/videos/${b.dataset.del}`, { method: "DELETE" }); toast("נמחק"); await load(); openEvent(slug); } catch (err) { toast(err.message); }
     }));
-    loadEdits(slug);
+    loadEdits(slug); loadFunnel(slug);
     const all = $("dl-all");
     if (all) all.onclick = async () => {
       toast(`מוריד ${vids.length} סרטונים. אם הדפדפן שואל, אשרו הורדה של כמה קבצים.`);
@@ -243,6 +244,19 @@
     const ca = $("copy-all");
     if (ca) ca.onclick = () => copy(vids.map((v) => v.downloadUrl).join("\n"));
   }
+  /* ---------- link funnel: who opened the link, started the form, registered, filmed ---------- */
+  async function loadFunnel(slug) {
+    const box = $("funnel-card"); if (!box) return;
+    try {
+      const f = await api(`/api/admin/events/${slug}/stats`);
+      const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+      const cell = (n, label, sub) => `<div class="fn"><b>${n}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
+      box.innerHTML = `<h2>כניסות לקישור</h2>
+        <div class="funnel">${cell(f.visitors, "נכנסו לקישור")}${cell(f.typing, "התחילו להירשם", pct(f.typing, f.visitors))}${cell(f.joined, "נרשמו", pct(f.joined, f.visitors))}${cell(f.filmed, "צילמו", pct(f.filmed, f.joined) + " מהנרשמים")}</div>
+        <p class="sub">כל טלפון נספר פעם אחת. ${f.visitors && f.joined < f.visitors ? `${f.visitors - f.joined} נכנסו ולא נרשמו${f.typing > f.joined ? `, מתוכם ${f.typing - f.joined} התחילו למלא שם וטלפון ועצרו` : ""}.` : ""} הספירה התחילה ב־25.12.2026.</p>`;
+    } catch (err) { box.innerHTML = `<h2>כניסות לקישור</h2><p class="empty">${esc(err.message)}</p>`; }
+  }
+
   /* ---------- edited videos: approve before the couple sees them ---------- */
   async function loadEdits(slug) {
     const box = $("edits-card"); if (!box) return;

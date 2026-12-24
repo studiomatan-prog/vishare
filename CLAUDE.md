@@ -17,6 +17,9 @@ Owner: LOCO GROUP (Matan & Jenia). All user-facing text is Hebrew, RTL.
 
 ## Built
 Guest page (/e/<slug>), couple page (/couple#token: link+message, WhatsApp share, sign PDF/QR, Excel guest list -> invitees table, all guest videos, edited videos), admin page (/admin: events, create, links + QR, close time, videos by guest, download, delete).
+Link funnel (from 25.12.2026): guest page sends an anonymous browser id (localStorage vishare:v, no personal data) with GET /api/events/:slug
+and POST /visit {step:"typing"} on the first keystroke in the join form -> empty R2 objects stats/<slug>/{visits,typing}/<id>;
+admin drawer "כניסות לקישור" = visitors / started form / joined (guests) / filmed (GET /api/admin/events/:slug/stats).
 Supabase note: tables needed explicit `grant ... to service_role` (project created without auto-grant).
 
 ## Auto-edit (pilot, built)

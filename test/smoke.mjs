@@ -159,6 +159,16 @@ r2.set(`edits/dana-david/${r.data.id}.mp4`, 1);
 await call("POST", `/api/admin/edits/${r.data.id}/ready`, null, "admin");
 assert(!r2.has("autoedit-requests/dana-david.json") && (await call("GET", "/api/admin/autoedit/pending", null, "admin")).data.events.length === 0, "request cleared when the new version is ready");
 
+// --- link funnel ---
+await call("GET", "/api/events/dana-david?v=abcdefgh1234");
+await call("GET", "/api/events/dana-david?v=abcdefgh1234");          // same phone twice -> once
+await call("GET", "/api/events/dana-david?v=zzzzzzzz9999");
+await call("GET", "/api/events/dana-david?v=../bad");                // ignored
+await call("POST", "/api/events/dana-david/visit", { step: "typing", v: "zzzzzzzz9999" });
+r = await call("GET", "/api/admin/events/dana-david/stats", null, "admin");
+assert(r.data.visitors === 2 && r.data.typing === 1 && r.data.joined >= 1, "funnel counts unique visitors and form starts");
+assert((await call("GET", "/api/admin/events/dana-david/stats", null, "nope")).status === 401, "funnel needs admin");
+
 // --- music library ---
 r = await call("POST", "/api/admin/music/upload", { path: "חתונה/ריקודים/song.mp3" }, "admin");
 assert(r.status === 200 && r.data.uploadUrl.includes("/vishare-videos/music/"), "music upload url for event/mood/file");
