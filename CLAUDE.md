@@ -50,7 +50,7 @@ Clips marked "end with sound" in admin close a video with their own audio (silen
 ## Legal pages (26.12.2026)
 public/terms.html (/terms: guest licence, couple ordering, cancellation per consumer law) and public/privacy.html (/privacy) describe what the code really does
 (30-day raw retention, no auto-delete of guests/invitees/edits, GitHub artifacts 14 days). Keep them in sync when behaviour changes.
-Guest join form shows a consent line linking both. Order form on index.html opens WhatsApp to 972526549971 (Jenia) with the order summary; no online payment yet.
+Guest join form shows a consent line linking both; joining = licence for the couple's edits AND for LOCO/VISHARE marketing (owner's decision 26.12.2026), opt-out of a specific video on request. Order form on index.html opens WhatsApp to 972526549971 (Jenia) with the order summary; no online payment yet.
 Business details in footers: LOCO GROUP – מתן טורג'מן, מספר עוסק 558148078, גרשום שלום 33, באר שבע.
 
 ## Print materials
