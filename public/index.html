@@ -286,14 +286,14 @@ footer .in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;al
     <details><summary>ומה אם האורחים לא יצלמו?</summary><p>לכן יש הודעה אישית לכל מוזמן לפני האירוע, QR על השולחנות, ותזכורת בסוף הערב ובבוקר שלמחרת. בפועל מצלמים בעיקר החברים הקרובים, וזה בדיוק החומר הכי טוב.</p></details>
     <details><summary>זה מחליף צלם וידאו?</summary><p>לא. זה משלים אותו. הצלם המקצועי מצלם את הרגעים המרכזיים באיכות גבוהה, והאורחים מוסיפים את מה שקורה מסביב.</p></details>
     <details><summary>תוך כמה זמן מקבלים את הסרטונים?</summary><p>ההעלאה נסגרת יומיים אחרי האירוע, ומשם זמן המסירה לפי החבילה: 7 ימים, 5 ימים או 72 שעות. אפשר להוסיף מסירה תוך 24 שעות.</p></details>
-    <details><summary>כמה זמן הסרטונים נשמרים?</summary><p>לפי החבילה, 3 עד 12 חודשים. אפשר להוריד הכול מתי שרוצים, ולפני שהגלריה נסגרת נשלח לכם תזכורת.</p></details>
+    <details><summary>כמה זמן הסרטונים נשמרים?</summary><p>הסרטונים הערוכים נשארים בדף שלכם. את הסרטונים המקוריים של האורחים אפשר להוריד עד 30 יום אחרי שההעלאה נסגרת.</p></details>
   </div>
 </div></section>
 </main>
 
 <footer><div class="in">
   <a class="logo" href="#top" style="color:#fff"><svg viewBox="0 0 38 26" aria-hidden="true"><rect width="27" height="26" rx="6" fill="#fff"/><path d="M29 9.5 38 4v18l-9-5.5z" fill="#fff"/><g fill="#E5446F"><circle cx="7.5" cy="9" r="2.6"/><circle cx="7.5" cy="17" r="2.6"/><circle cx="19" cy="13" r="2.6"/></g><path d="M7.5 9 19 13 7.5 17" stroke="#E5446F" stroke-width="1.8" fill="none"/></svg><b>VISHARE</b></a>
-  <span>מבית LOCO GROUP · צילום אירועים ותוכן · <a href="https://photo.locogroup.co.il/">photo.locogroup.co.il</a></span>
+  <span>מבית LOCO GROUP · צילום אירועים ותוכן · <a href="https://photo.locogroup.co.il/">photo.locogroup.co.il</a><br><a href="/terms">תנאי שימוש, הזמנה וביטול</a> · <a href="/privacy">מדיניות פרטיות</a><br><small style="opacity:.8">LOCO GROUP – מתן טורג'מן · מספר עוסק 558148078 · גרשום שלום 33, באר שבע</small></span>
 </div></footer>
 
 <script>
@@ -350,15 +350,29 @@ function renderSum(){
     ${adds.map(a=>`<div class="line"><span>${a.name}</span><span>${nis(a.p)}</span></div>`).join("")}
     <div class="total"><span>סך הכול</span><b>${nis(total)}</b></div>
     <small>המחיר כולל מע״מ. ${st.guests} מוזמנים לפי מה שבחרתם למעלה.</small>
-    <button class="btn" type="submit" form="form">להזמנה ותשלום</button>
-    <small style="text-align:center">אפשר לבטל עד 14 יום לפני האירוע</small>`;
+    <button class="btn" type="submit" form="form">שליחת הזמנה בוואטסאפ</button>
+    <small style="text-align:center">ביטול לפי <a href="/terms" target="_blank" rel="noopener">תנאי ההזמנה והביטול</a></small>`;
 }
 $("guests").oninput=e=>{st.guests=+e.target.value;renderPkgs();renderSum()};
 $("form").addEventListener("submit",e=>{e.preventDefault();
-  const n=$("o-names").value.trim();
-  $("sum").innerHTML=`<div class="done"><div class="ring">✓</div><h3>תודה ${n}!</h3><p style="margin:0;color:var(--muted)">באב־טיפוס ההזמנה לא נשלחת. בגרסה האמיתית עוברים כאן לתשלום, ומיד אחריו מקבלים לינק לדף האירוע.</p><button class="btn line" type="button" id="again">חזרה לסיכום</button></div>`;
+  const f=$("form");
+  if(!f.reportValidity())return;
+  const v=id=>$(id).value.trim();
+  const p=PK.find(x=>x.id===st.pkg);const ex=extraFor(p);
+  const adds=ADD.filter(a=>st.add.has(a.id));
+  const total=p.price+ex+adds.reduce((s,a)=>s+a.p,0);
+  const msg=["היי, אשמח להזמין VISHARE 🎬",
+    "שמות: "+v("o-names"),"סוג האירוע: "+v("o-type"),"תאריך: "+v("o-date"),
+    v("o-venue")?"מקום: "+v("o-venue"):"","טלפון: "+v("o-phone"),"",
+    "חבילה: "+p.name+" ("+st.guests+" מוזמנים)",
+    adds.length?"תוספות: "+adds.map(a=>a.name).join(", "):"",
+    "סה\"כ: "+nis(total)+" (כולל מע\"מ)"].filter(Boolean).join("\n");
+  window.open("https://wa.me/972526549971?text="+encodeURIComponent(msg),"_blank","noopener");
+  const n=v("o-names");
+  $("sum").innerHTML=`<div class="done"><div class="ring">✓</div><h3>תודה ${esc(n)}!</h3><p style="margin:0;color:var(--muted)">ההזמנה נפתחה בוואטסאפ. שלחו את ההודעה, ונחזור אליכם לתשלום ולקישור לדף האירוע.</p><p style="margin:0"><a href="https://wa.me/972526549971?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">הוואטסאפ לא נפתח? לחצו כאן</a></p><button class="btn line" type="button" id="again">חזרה לסיכום</button></div>`;
   $("again").onclick=renderSum;
 });
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 renderPkgs();renderOrder();
 </script>
 

@@ -47,6 +47,12 @@ no reel -> one general video for the whole event WITHOUT greetings; some reels -
 Clips marked "end with sound" in admin close a video with their own audio (silence trimmed, max 25s each, 45s total), music ducked to 15%. Admin "שינוי סרטונים" per edit: per clip במונטאז'/בסוף עם סאונד/להוציא
 -> edit-request {exclude, endSound, musicPath, seed} = same music + seed as that version, only the asked changes. Report options stored with the edit.
 
+## Legal pages (26.12.2026)
+public/terms.html (/terms: guest licence, couple ordering, cancellation per consumer law) and public/privacy.html (/privacy) describe what the code really does
+(30-day raw retention, no auto-delete of guests/invitees/edits, GitHub artifacts 14 days). Keep them in sync when behaviour changes.
+Guest join form shows a consent line linking both. Order form on index.html opens WhatsApp to 972526549971 (Jenia) with the order summary; no online payment yet.
+Business details in footers: LOCO GROUP – מתן טורג'מן, מספר עוסק 558148078, גרשום שלום 33, באר שבע.
+
 ## Print materials
 Every sign generated on the couple page carries LOCO's booking line: BRAND in public/couple.js
 (phone 052-6549971, vishare.co.il). Keep it on any new print material.
